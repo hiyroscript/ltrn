@@ -27,6 +27,182 @@ const RENDER = (function () {
   };
   /* handedness of a pose: +1 if "forward" is "up" turned a quarter clockwise on screen */
   const hand = function (a, f) { const ux = -DX[a], uy = -DY[a]; return DX[f] * -uy + DY[f] * ux > 0 ? 1 : -1; };
+  const smooth = function (v) { v = clamp(v, 0, 1); return v * v * (3 - 2 * v); };
+  const wrapPi = function (a) { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
+
+  /* ---------------- the stickman ----------------
+     Ported from hiyroscript/shkr (js/render.js, "the stickman") without the scarf: the same proportions, solid black
+     silhouette, stroke weights, head with its 1px light rim, two-bone IK (knees forward, elbows back), pose channels,
+     offset blending, springs and the curled-up ball. It is seen in profile, facing along the wall it stands on.
+     View-only: it reads the view's segments, the fig and the frame time and never writes RULES state, so the game, the
+     home demo and the cards' previews play the same moves every time. Units are shkr's world units (the runner is 1.7
+     tall), y up away from the wall it stands on, x along its facing, origin on the wall under its feet; ANIM.size turns
+     units into cells. Times are seconds. All the tunables are here. */
+  const RM = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const ANIM = {
+    size: .4,                             /* cells per unit: soles to the top of the head is ~.74 of a cell */
+    /* A state change leaves an offset between the drawn pose and the new target, which decays at a rate (1/s; settled
+       after ~3/rate s). Settling into idle uses springs instead (damping idleDamp < 1: a small overshoot, not a snap).
+       With reduced motion every rate is multiplied by rm */
+    blend: { idle: 13, idleDamp: .62, run: 30, wrap: 28, hop: 36, wind: 30, dive: 34, warp: 40, pull: 30, hold: 30, win: 18, rm: 1.5 },
+    hands: { spring: 1.5, damp: .55 },    /* hand offsets settle as a spring (w = rate * spring), so arms overshoot a little */
+    head: { kick: .045, hz: 5, damp: .5, max: .06 },  /* head lag per unit/s of the body's change of speed (starts, stops, landings) */
+    squash: { hz: 4.5, damp: .3 },        /* squash & stretch spring: > 0 squashed wide, < 0 stretched tall. Kicks below set it */
+    rim: { px: 1.25, col: "#4A4B54" },    /* light edge round the silhouette where it is over a black wall: width each side (css px), colour */
+    face: { t: .09 },                     /* turning round to face the other way while it can be seen (s) */
+    /* idle: breathing (Hz, rise in units), the arms' lagging sway, and a secondary action (glance, look back, weight
+       shift, shoulder roll) every 3-7 s (seeded per view), each lasting act s */
+    idle: { breath: .3, rise: .022, sway: .018, every: [3, 7], act: 1.3 },
+    run: {                                /* shkr's sprint, verbatim but for stride, phase, push and dust */
+      stance: .23,                        /* share of the cycle a foot is planted. One cycle = 2 steps */
+      contact: .3, foot: .05, heel: .1,   /* foot strike ahead of the hip, ankle height, heel lift at toe-off */
+      hip: .79, bob: .035,                /* hip height (a low, driving sprint) and half its bob */
+      lean: .42, pitch: .05,              /* torso lean (rad, ~24 deg) and its pitch swing per step */
+      torso: .55, neck: .23, head: 1.1,   /* head tilt as a share of the lean: the head leads */
+      armFwd: .75, armBack: -1.4,         /* upper arm swing from straight down (rad) */
+      flexFwd: 1, flexBack: 1,            /* elbow bend (rad) */
+      /* swing leg after toe-off: phase, thigh angle from straight down (deg, + forward), knee bend (deg) */
+      swing: [.3, -30, 75, .4, -14, 125, .5, 15, 135, .62, 50, 118, .74, 72, 95, .85, 65, 50, .93, 50, 22],
+      stride: 4,                          /* units per cycle (shkr's UPB): the planted foot goes back exactly as fast as the wall goes by */
+      phase: .1,                          /* where in the cycle a dash starts */
+      push: .28,                          /* push-off: extra forward lean (rad) on the first step, blended away */
+      dust: [1.1, .3, .045]               /* push-off dust: speed (cells/s), life (s), size (cells) */
+    },
+    brake: { t: .26, sq: .2 },            /* end of a dash: skid pose (lean back, front foot planted, arms forward), its weight decaying over t; squash kick */
+    /* outside corner: corner radius (cells; the walls' outside corners are rounded about as much), share of the time
+       spent on the arc, lean into the corner (rad) and crouch (units) at the apex, when the trailing leg follows round */
+    wrap: { r: .18, arc: .44, lean: .3, crouch: .16, lag: .4 },
+    /* inside corner hop: share of the time crouched before the feet leave, crouch depth, a regrip's size, landing
+       squash, landing crouch (s) */
+    hop: { hold: .18, crouch: .7, regrip: .6, sq: .45, land: .2 },
+    /* dive, as shares of the segment: launch (stretch out head first), tuck into the ball, unroll; lift (cells) of the
+       hop before a dive down; wind-up lean back (rad); landing squash and crouch (s) */
+    dive: { launch: .12, tuck: [.08, .3], unroll: [.74, 1], lift: .3, lean: .1, sq: .7, land: .3 },
+    ball: { r: .39, flair: 1.35, step: .9 },  /* shkr's ball: radius, spin beyond rolling, most spin per frame (no strobing) */
+    /* portal, as shares of the segment: crouch, stretching thin, shrinking into a point; growing out (share), the pop's
+       squash, how many particles streak in */
+    warp: { crouch: .24, thin: [.12, .32], gone: [.3, .5], pop: .12, sq: 1.6, sink: 9 },
+    pull: { back: .37, flutter: .06, hz: 15, lean: .1 },  /* magnet: how far back from the cell centre it flies (cells), leg flutter (units, Hz), lean */
+    hold: { flip: .12, mid: .38, jerk: .3, t: .3, sq: .35 },  /* magnet stop: the flip onto its face (s) about the body's middle (cells above the feet), jerk back (rad), brace decay (s), squash */
+    bump: { t: .18, lean: .12, step: .12, rise: .06, shift: .035 },  /* a swipe that does nothing: length, lean and step (units), shove (cells) */
+    win: { hops: [.1, .4, .9, .62, .3, .34, 1.02, .26, .2], crouch: .35, sq: .6 },  /* hops: start, length, height (units) */
+    hit: { t: .06 }                       /* the hit pose held for a frame or two as the death burst goes off */
+  };
+  const RIM = "rgba(255,255,255,0.22)";   /* shkr's light rim on the head */
+  /* pose channels: joint targets (hip, neck, head, feet, hands), rotation about mid-torso, knee/elbow bend side,
+     ball morph (0 runner .. 1 ball) and vertical stretch */
+  const NP = 19, HIP = 0, NECK = 2, HEAD = 4, F1 = 6, F2 = 8, H1 = 10, H2 = 12, ROT = 14, KD = 15, ED = 16, BALL = 17, STR = 18;
+  function pose(a, ball, str) { const p = new Float64Array(NP); p.set(a); p[KD] = 1; p[ED] = -1; p[BALL] = ball || 0; p[STR] = str || 0; return p; }
+  /*                 hip           neck           head           foot 1        foot 2         hand 1        hand 2        rot */
+  const POSE = {
+    idle:  pose([0, .9,      .05, 1.45,    .1, 1.67,     .15, .05,     -.1, .05,     .2, .9,       -.13, .93,    0]),
+    crouch:pose([-.02, .6,   .2, 1.1,      .31, 1.31,    .22, .05,     -.2, .05,     .38, .82,     .22, .76,     0]),
+    skid:  pose([-.1, .74,   -.26, 1.26,   -.26, 1.49,   .44, .05,     -.1, .09,     .32, 1.12,    .2, 1.02,     0]),
+    wind:  pose([-.1, .52,   .17, 1,       .3, 1.2,      .2, .05,      -.22, .05,    -.52, .92,    -.58, .86,    0]),
+    dive:  pose([0, .92,     .02, 1.47,    .06, 1.69,    .04, .06,     -.04, .12,    .12, 2.06,    .02, 2.04,    0], 0, .1),
+    ball:  pose([-.1, .3,    .1, .48,      .13, .5,      .17, .2,      .11, .16,     .2, .3,       .15, .26,     0], 1),
+    hop:   pose([0, .84,     .06, 1.38,    .13, 1.59,    .22, .3,      -.04, .36,    .4, 1.42,     -.32, 1.32,   0]),
+    tuck:  pose([-.04, .98,  .14, 1.34,    .3, 1.45,     .26, .86,     .2, .82,      .34, .96,     .28, .92,     0]),
+    brace: pose([-.06, .82,  -.12, 1.36,   -.08, 1.58,   .26, .05,     -.14, .05,    .5, 1.18,     .42, 1.06,    0]),
+    fly:   pose([0, .95,     .03, 1.5,     .07, 1.72,    .08, .08,     -.1, .18,     .14, 2.08,    .02, 2.03,    0], 0, .08),
+    reach: pose([0, .9,      0, 1.45,      .02, 1.68,    .04, .02,     -.04, .02,    .04, 2.1,     -.02, 2.1,    0]),
+    cheer: pose([0, .88,     .03, 1.43,    .07, 1.66,    .1, .05,      -.08, .05,    .3, 2,        -.18, 1.98,   0])
+  };
+  /* hand channels settle as springs; every other channel decays exponentially (or springs, settling into idle) */
+  const SPR = new Uint8Array(NP); SPR[H1] = SPR[H1 + 1] = SPR[H2] = SPR[H2 + 1] = 1;
+  const K_IDLE = 0, K_RUN = 1, K_WRAP = 2, K_HOP = 3, K_WIND = 4, K_DIVE = 5, K_WARP = 6, K_PULL = 7, K_HOLD = 8, K_WIN = 9, K_DEAD = 10;
+  const T3 = TAU / 3;
+  function copyPose(d, a) { for (let i = 0; i < NP; i++) d[i] = a[i]; }
+  function mixPose(d, a, b, t) { for (let i = 0; i < NP; i++) d[i] = a[i] + (b[i] - a[i]) * t; }
+  /* hip height through the run cycle: lowest at each mid-stance, highest in each flight */
+  const RUN_HX = -.02;
+  function runHipY(u) { const Rn = ANIM.run; return Rn.hip - Rn.bob * Math.cos(4 * Math.PI * (u - Rn.stance / 2)); }
+  /* run swing keys (phase, thigh, knee in rad) with Catmull-Rom tangents, built once */
+  const SW = (function () {
+    const Rn = ANIM.run, D = Math.PI / 180;
+    /* thigh angle and knee bend that put the foot at (fx, fy) at phase v (two-bone IK, knee forward) */
+    const solve = function (v, fx, fy) {
+      const dx = fx - RUN_HX, dy = fy - runHipY(v), d = Math.min(.878, Math.hypot(dx, dy)), k = Math.acos(d / .88), a = Math.atan2(dy, dx) + k;
+      return [Math.atan2(Math.cos(a), -Math.sin(a)), 2 * k];
+    };
+    const off = solve(Rn.stance, Rn.contact - Rn.stride * Rn.stance, Rn.foot + Rn.heel), on = solve(1, Rn.contact, Rn.foot);
+    const k = [Rn.stance, off[0], off[1]];
+    for (let i = 0; i < Rn.swing.length; i += 3) k.push(Rn.swing[i], Rn.swing[i + 1] * D, Rn.swing[i + 2] * D);
+    k.push(1, on[0], on[1]);
+    const n = k.length / 3, t = new Float64Array(n), a = new Float64Array(n), b = new Float64Array(n), ma = new Float64Array(n), mb = new Float64Array(n);
+    for (let i = 0; i < n; i++) { t[i] = k[i * 3]; a[i] = k[i * 3 + 1]; b[i] = k[i * 3 + 2]; }
+    for (let i = 0; i < n; i++) { const i0 = Math.max(0, i - 1), i1 = Math.min(n - 1, i + 1), d = t[i1] - t[i0]; ma[i] = (a[i1] - a[i0]) / d; mb[i] = (b[i1] - b[i0]) / d; }
+    return { n: n, t: t, a: a, b: b, ma: ma, mb: mb };
+  })();
+  /* the planted foot moves back at exactly the stride per cycle, so it never skates */
+  function runFoot(p, i, v, hy) {
+    const Rn = ANIM.run;
+    if (v < Rn.stance) {
+      const q = (v - .5 * Rn.stance) / (.5 * Rn.stance);
+      p[i] = Rn.contact - Rn.stride * v; p[i + 1] = Rn.foot + (q > 0 ? Rn.heel * q * q : 0);
+      return;
+    }
+    /* swing: interpolate the joint angles, then forward kinematics from the hip */
+    let j = 0; while (j < SW.n - 2 && v > SW.t[j + 1]) j++;
+    const h = SW.t[j + 1] - SW.t[j], s = (v - SW.t[j]) / h, s2 = s * s, s3 = s2 * s;
+    const a = 2 * s3 - 3 * s2 + 1, b = (s3 - 2 * s2 + s) * h, c = 3 * s2 - 2 * s3, d = (s3 - s2) * h;
+    const th = a * SW.a[j] + b * SW.ma[j] + c * SW.a[j + 1] + d * SW.ma[j + 1], sh = th - (a * SW.b[j] + b * SW.mb[j] + c * SW.b[j + 1] + d * SW.mb[j + 1]);
+    p[i] = RUN_HX + .44 * (Math.sin(th) + Math.sin(sh)); p[i + 1] = Math.max(Rn.foot, hy - .44 * (Math.cos(th) + Math.cos(sh)));
+  }
+  /* arm i swings forward while leg i is back (opposite to the legs); forward kinematics from the shoulder */
+  function runArm(p, i, v, lean) {
+    const Rn = ANIM.run, c = Math.cos(TAU * (v - Rn.stance - .03)), sx = p[NECK] + (p[HIP] - p[NECK]) * .1, sy = p[NECK + 1] + (p[HIP + 1] - p[NECK + 1]) * .1;
+    const th = (Rn.armFwd + Rn.armBack) / 2 + (Rn.armFwd - Rn.armBack) / 2 * c + lean * .3, fl = th + (Rn.flexFwd + Rn.flexBack) / 2 + (Rn.flexFwd - Rn.flexBack) / 2 * c;
+    p[i] = sx + .3 * Math.sin(th) + .3 * Math.sin(fl); p[i + 1] = sy - .3 * Math.cos(th) - .3 * Math.cos(fl);
+  }
+  /* the sprint at cycle position beat (foot 1 strikes on whole beats, foot 2 on half beats) */
+  function poseRun(p, beat) {
+    const Rn = ANIM.run, u = beat - Math.floor(beat), v2 = u < .5 ? u + .5 : u - .5, ph = 4 * Math.PI * (u - Rn.stance / 2);
+    const hy = runHipY(u), lean = Rn.lean + Rn.pitch * Math.sin(ph);
+    p[HIP] = RUN_HX; p[HIP + 1] = hy;
+    p[NECK] = RUN_HX + Rn.torso * Math.sin(lean); p[NECK + 1] = hy + Rn.torso * Math.cos(lean);
+    p[HEAD] = p[NECK] + Rn.neck * Math.sin(lean * Rn.head); p[HEAD + 1] = p[NECK + 1] + Rn.neck * Math.cos(lean * Rn.head);
+    runFoot(p, F1, u, hy); runFoot(p, F2, v2, hy);
+    runArm(p, H1, u, lean); runArm(p, H2, v2, lean);
+    p[ROT] = 0; p[KD] = 1; p[ED] = -1; p[BALL] = 0; p[STR] = 0;
+  }
+  /* two-bone IK, added to the current path. dir is the bend side (1: the joint bulges forward, like a knee; -1: back,
+     like an elbow) */
+  function ik(c, ax, ay, bx, by, l1, l2, dir) {
+    let dx = bx - ax, dy = by - ay, d = Math.hypot(dx, dy); const m = l1 + l2 - .002;
+    if (d > m) { dx *= m / d; dy *= m / d; d = m; } if (d < .02) d = .02;
+    const a = Math.atan2(dy, dx), co = (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), k = Math.acos(Math.max(-1, Math.min(1, co))) * dir;
+    c.moveTo(ax, ay); c.lineTo(ax + Math.cos(a + k) * l1, ay + Math.sin(a + k) * l1); c.lineTo(ax + dx, ay + dy);
+  }
+  /* the curled-up stickman: solid black ball with the head's light rim, three quills that turn with the spin, a glint
+     that doesn't, and (full motion only) a fading trail behind it. ta = direction of travel (rad), < -2 none.
+     px = css px per unit (for the 1px rim); col set = the wall rim pass (the disc alone, in that colour) */
+  function ballShape(c, cx, cy, Rb, m, rot, ta, px, col) {
+    if (col) { c.beginPath(); c.arc(cx, cy, Rb, 0, TAU); c.fillStyle = col; c.fill(); return; }
+    if (!RM && m > .5 && ta > -2) {
+      c.strokeStyle = COL.ink; c.lineCap = "round";
+      const bx = Math.cos(ta), by = Math.sin(ta);
+      for (let i = 1; i <= 3; i++) {
+        c.beginPath(); c.arc(cx - i * .11 * bx, cy - i * .11 * by, Rb * (1 - i * .06), ta + Math.PI * .6, ta + Math.PI * 1.4);
+        c.globalAlpha = (.34 - i * .09) * (m - .5) * 2; c.lineWidth = .075 - i * .015; c.stroke();
+      }
+      c.globalAlpha = 1;
+    }
+    c.beginPath(); c.arc(cx, cy, Rb, 0, TAU); c.fillStyle = COL.ink; c.fill();
+    c.globalAlpha = m; c.lineWidth = 1 / px; c.strokeStyle = RIM; c.stroke();
+    c.beginPath();
+    for (let i = 0; i < 3; i++) {
+      const a = rot + i * T3;
+      c.moveTo(cx + Math.cos(a) * Rb * .2, cy + Math.sin(a) * Rb * .2);
+      c.quadraticCurveTo(cx + Math.cos(a + .45) * Rb * .62, cy + Math.sin(a + .45) * Rb * .62, cx + Math.cos(a + 1.15) * Rb * .8, cy + Math.sin(a + 1.15) * Rb * .8);
+    }
+    c.lineWidth = .05; c.lineCap = "round"; c.stroke();
+    c.beginPath(); c.arc(cx, cy, Rb * .78, .3, .95); c.lineWidth = .045; c.stroke();
+    c.globalAlpha = 1;
+  }
+  /* a bump's shape over its length (0..1): a lean out and back, then a small recoil the other way */
+  function bumpEnv(q) { return q <= 0 || q >= 1 ? 0 : q < 0.6 ? Math.sin(Math.PI * q / 0.6) : -0.3 * Math.sin(Math.PI * (q - 0.6) / 0.4); }
+  let viewN = 0;   /* views made so far: each gets its own seed for the idle actions */
 
   function create(cv, opt) {
     opt = opt || {};
@@ -36,6 +212,20 @@ const RENDER = (function () {
       anim: null, fig: null, parts: [], rings: [], flash: 0, shake: 0, shakeOn: true, time: 0, dead: null, won: false,
       paintT: {}, cache: null, cacheKey: "", sawShow: null, faint: !!opt.faint, maxCell: opt.maxCell || 64, ground: !!opt.ground
     };
+    /* the stickman's animation state (see ANIM): drawn pose P, target T, blend offset O and its spring velocity Vv, the
+       pose as drawn this frame D; the state key and its blend rate; the animation clock; the anchor's last position and
+       local velocity; distance run (drives the sprint cycle) and the ball's spin; the drawn facing hx (-1..1, tweened
+       through 0 when it turns round); the squash spring, the warp's thin-and-tall scale and the head's lag; when the
+       one-off reactions started; the idle action and the seeded random state */
+    const A = {
+      P: new Float64Array(NP), T: new Float64Array(NP), O: new Float64Array(NP), Vv: new Float64Array(NP), D: new Float64Array(NP),
+      key: -1, rate: 13, ac: 0, snap: true, px: 0, py: 0, vx: 0, vy: 0, dist: 0, uRun: 0, spin: 0, spin0: 0, unroll: false,
+      hx: 1, hFrom: 1, hTo: 1, hT0: -9, sq: 0, sqv: 0, wx: 1, wy: 1, hdx: 0, hdy: 0, hvx: 0, hvy: 0, kick: 0, popped: false,
+      brakeT: -9, landT: -9, landD: .2, braceT: -9, bumpT: -9, bx: 0, by: 0, bd: 0, winT: -9, winP: 0, deadT: -9,
+      act: 0, actT: 0, actAt: 0, actS: 1, seed: (opt.seed || ++viewN) * 2654435761 >>> 0, rs: 0
+    };
+    /* a small seeded random (mulberry32) for the idle actions, so a view plays the same each time it is reset */
+    const rnd = function () { let x = (A.rs = (A.rs + 0x6D2B79F5) >>> 0); x = Math.imul(x ^ (x >>> 15), x | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61); return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
 
     V.resize = function () {
       const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
@@ -52,12 +242,15 @@ const RENDER = (function () {
       const cs = Math.max(6, Math.min(V.maxCell, Math.floor(Math.min(a.w / V.L.W, a.h / V.L.H))));
       V.cs = cs; V.ox = Math.round(a.x + (a.w - cs * V.L.W) / 2); V.oy = Math.round(a.y + (a.h - cs * V.L.H) / 2);
       V.cacheKey = "";
-      if (V.fig && !V.anim) V.fig = poseAt(V.vs.c, V.vs.a, V.vs.f);
+      if (V.fig && !V.anim) { const p = V.fig.pose; V.fig = poseAt(V.vs.c, V.vs.a, V.vs.f); V.fig.pose = p; A.snap = true; }
     };
     V.setLevel = function (L, st) {
       V.L = L; V.vs = R.clone(st); V.anim = null; V.parts = []; V.rings = []; V.dead = null; V.won = false; V.flash = 0;
       V.paintT = {}; V.cacheKey = ""; V.sawShow = null; V.layout();
       V.fig = poseAt(st.c, st.a, st.f); V.fig.pose = "idle";
+      /* a fresh stickman: no blend, no pending reactions, the same idle actions every time */
+      A.snap = true; A.key = -1; A.ac = 0; A.rs = A.seed; A.act = 0; A.actAt = 2 + rnd() * 3;
+      A.brakeT = A.landT = A.braceT = A.bumpT = A.winT = A.deadT = -9;
     };
     V.busy = function () { return !!V.anim; };
 
@@ -66,25 +259,29 @@ const RENDER = (function () {
     function cy(c) { return V.oy + (((c / V.L.W) | 0) + 0.5) * V.cs; }
     V.cellCentre = function (c) { return [cx(c), cy(c)]; };
     function poseAt(c, a, f) {
-      return { x: cx(c) + DX[a] * V.cs / 2, y: cy(c) + DY[a] * V.cs / 2, th: angOf(R.opp(a)), h: hand(a, f), sc: 1, pose: "idle", ph: 0 };
+      return { x: cx(c) + DX[a] * V.cs / 2, y: cy(c) + DY[a] * V.cs / 2, th: angOf(R.opp(a)), h: hand(a, f), sc: 1, pose: "idle" };
     }
     const open = function (i) { return i >= 0 && !R.solid(V.L, V.vs, i); };
 
     /* ---------- the move animation ----------
-       segs: { t0, d, kind, p0, p1, path(t) -> {x, y}, rot } ; fx: [{ at, fn }] */
+       segs: { t0, d, kind, put(u, fig) } ; fx: [{ at, fn }]. put(u) places the stickman u (0..1) of the way through a
+       segment: its anchor (x, y: the wall under its feet), th (the angle of "up"), h (the facing it turns to; hs: at
+       once), sc (size), clip (seen only over open floor) and k (which animation state, for the pose; see animate) */
     V.play = function (pre, ev, post, onDone) {
-      const L = V.L, segs = [], fx = [];
+      const L = V.L, cs = V.cs, segs = [], fx = [];
       let t = 0, cur = { c: pre.c, a: pre.a, f: pre.f };
       V.vs = R.clone(pre);
       const P0 = function () { return poseAt(cur.c, cur.a, cur.f); };
-      const addSeg = function (kind, d, to, path, extra) {
-        const p0 = P0(), p1 = poseAt(to.c, to.a, to.f);
-        const s = Object.assign({ t0: t, d: d, kind: kind, p0: p0, p1: p1, path: path }, extra || {});
+      const addSeg = function (kind, d, to, put, extra) {
+        const s = Object.assign({ t0: t, d: d, kind: kind, put: put }, extra || {});
         segs.push(s); t += d; cur = { c: to.c, a: to.a, f: to.f };
         return s;
       };
-      const at = function (fn) { fx.push({ at: t, fn: fn }); };
-      let dive = null, dashCells = 0, ticked = false;
+      const at = function (fn, when) { fx.push({ at: when === undefined ? t : when, fn: fn }); };
+      const lerpTo = function (f, a, b, k) { f.x = a.x + (b.x - a.x) * k; f.y = a.y + (b.y - a.y) * k; };
+      /* dive: the dive event while its phase is pending, and the facing it winds up to; fly: where a magnet's pull has
+         carried the stickman so far (it flies head first, its anchor held back from the cell centre) */
+      let dive = null, diveH = 1, fly = null, dashCells = 0, ticked = false;
       /* the clock ticks after the move: pulse lasers flip, saws step (once; a death on the tick waits for it) */
       const addTick = function () {
         if (ticked) return; ticked = true;
@@ -100,66 +297,121 @@ const RENDER = (function () {
         switch (e.k) {
           case "paint": (function (c) { at(function () { paintCell(c); }); })(e.c); break;
           case "dash": {
+            /* constant speed along the wall (the sprint's feet are driven by the distance, so they never skate) */
             const from = P0(), to = poseAt(e.c, e.a, e.f);
             dashCells++;
-            addSeg("run", Math.max(0.045, 0.075 - dashCells * 0.004), e, function (u) { return { x: from.x + (to.x - from.x) * u, y: from.y + (to.y - from.y) * u }; });
-            break;
-          }
-          case "wrap": {
-            /* round the outside corner of the block: an arc about the block's corner */
-            const c0 = cur.c, a0 = cur.a, sdir = R.opp(e.a);
-            const kx = cx(c0) + (DX[a0] + DX[sdir]) * V.cs / 2, ky = cy(c0) + (DY[a0] + DY[sdir]) * V.cs / 2;
-            const ang0 = Math.atan2(-DY[sdir], -DX[sdir]), ang1 = Math.atan2(DY[a0], DX[a0]), r = V.cs / 2;
-            addSeg("wrap", 0.12, e, function (u) { const an = lerpAng(ang0, ang1, u); return { x: kx + Math.cos(an) * r, y: ky + Math.sin(an) * r }; });
-            break;
-          }
-          case "turn": case "regrip": {
-            const from = P0(), to = poseAt(e.c, e.a, e.f);
-            const kx = cx(e.c) + (DX[cur.a] + DX[e.a]) * V.cs / 2 * 0.72, ky = cy(e.c) + (DY[cur.a] + DY[e.a]) * V.cs / 2 * 0.72;
-            addSeg(e.k === "turn" ? "turn" : "regrip", 0.12, e, function (u) {
-              if (u < 0.5) { const k = u * 2; return { x: from.x + (kx - from.x) * k, y: from.y + (ky - from.y) * k }; }
-              const k = (u - 0.5) * 2; return { x: kx + (to.x - kx) * k, y: ky + (to.y - ky) * k };
+            addSeg("run", Math.max(0.045, 0.075 - dashCells * 0.004), e, function (u, f) {
+              lerpTo(f, from, to, u); f.th = to.th; f.h = to.h; f.k = K_RUN;
             });
             break;
           }
+          case "wrap": {
+            /* round the outside corner of the block: along the face, round the corner on an arc of radius ANIM.wrap.r
+               (about the walls' own rounding) with "up" turning as the arc's normal, so the body pivots round the edge
+               with its feet on it, then down the next face */
+            const from = P0(), to = poseAt(e.c, e.a, e.f), s = R.opp(e.a), a0 = cur.a, r = cs / 2, W = ANIM.wrap, rho = W.r * cs;
+            const kx = cx(cur.c) + (DX[a0] + DX[s]) * r, ky = cy(cur.c) + (DY[a0] + DY[s]) * r;
+            const ox = kx + (DX[a0] - DX[s]) * rho, oy = ky + (DY[a0] - DY[s]) * rho, q0 = (1 - W.arc) / 2;
+            addSeg("wrap", 0.12, e, function (u, f) {
+              const q = ease(u);
+              if (q < q0) { const k = q / q0 * (r - rho); f.x = from.x + DX[s] * k; f.y = from.y + DY[s] * k; f.th = from.th; f.wr = 0; }
+              else if (q < 1 - q0) { const k = (q - q0) / W.arc, an = lerpAng(from.th, to.th, k); f.x = ox + Math.cos(an) * rho; f.y = oy + Math.sin(an) * rho; f.th = an; f.wr = k; }
+              else { const k = rho + (q - 1 + q0) / q0 * (r - rho); f.x = kx + DX[a0] * k; f.y = ky + DY[a0] * k; f.th = to.th; f.wr = 1; }
+              f.h = to.h; f.k = K_WRAP;
+            });
+            break;
+          }
+          case "turn": case "regrip": {
+            /* hop onto the wall ahead (a regrip: onto whichever wall still holds it): a moment crouched, then the feet
+               leave on a curve bowed towards the cell's centre while the body turns, and land on the new wall. The
+               facing, if it changes, flips mid-turn */
+            const from = P0(), to = poseAt(e.c, e.a, e.f), small = e.k === "regrip", H = ANIM.hop, qx = cx(e.c), qy = cy(e.c);
+            addSeg("hop", small ? 0.1 : 0.12, e, function (u, f) {
+              const v = ease(clamp((u - H.hold) / (1 - H.hold), 0, 1)), w = 1 - v;
+              f.x = w * w * from.x + 2 * v * w * qx + v * v * to.x; f.y = w * w * from.y + 2 * v * w * qy + v * v * to.y;
+              f.th = lerpAng(from.th, to.th, v, from.h); f.h = v < 0.5 ? from.h : to.h; f.hs = true; f.k = K_HOP;
+            }, { small: small });
+            break;
+          }
           case "dive": {
-            /* wind up: crouch and turn head first towards the wall it dives into */
+            /* wind up where it stands: turn to face the wall (diving along the wall it stands on), crouch, arms back */
             dive = e;
-            const from = P0(), th1 = angOf(e.s), dir = hand(cur.a, cur.f);
-            const s = addSeg("windup", 0.16, cur, function () { return { x: from.x, y: from.y }; }, { th1: th1, dir: dir });
-            s.p1 = Object.assign({}, s.p0, { th: th1 });
-            (function (c, a) { at(function () { V.rings.push({ x: cx(c) + DX[a] * V.cs / 2, y: cy(c) + DY[a] * V.cs / 2, r: 0, col: COL.ink, life: 0.35, t: 0 }); }); })(cur.c, dive.s === cur.a ? cur.a : dive.s);
+            const from = P0();
+            diveH = R.isPerp(e.s, cur.a) ? hand(cur.a, e.s) : from.h;
+            (function (h) { addSeg("wind", 0.16, cur, function (u, f) { f.x = from.x; f.y = from.y; f.th = from.th; f.h = h; f.k = K_WIND; }); })(diveH);
+            (function (c, a) { at(function () { V.rings.push({ x: cx(c) + DX[a] * cs / 2, y: cy(c) + DY[a] * cs / 2, r: 0, col: COL.ink, life: 0.35, t: 0 }); }); })(cur.c, dive.s === cur.a ? cur.a : dive.s);
             break;
           }
           case "phase": {
-            const d = dive ? dive.s : R.opp(e.a);
-            const from = P0(), to = poseAt(e.c, e.a, e.f);
-            const ex = cx(cur.c) + DX[d] * V.cs / 2, ey = cy(cur.c) + DY[d] * V.cs / 2;
-            const n = dive ? dive.thru.length + 1 : 1;
-            const s = addSeg("dive", Math.min(0.42, 0.14 + n * 0.07), e, function (u) {
-              if (u < 0.2) { const k = u / 0.2; return { x: from.x + (ex - from.x) * k, y: from.y + (ey - from.y) * k }; }
-              const k = (u - 0.2) / 0.8; return { x: ex + (to.x - ex) * k, y: ey + (to.y - ey) * k };
+            /* launch head first (pitching forward into the dive, with a little hop when it dives into the wall it
+               stands on), curl into the ball, roll through every wall, unroll on the far side. Only seen over open
+               floor, so the ball rolls in and out of the walls. "Up" ends as the dive's direction, which is the
+               landing's up, so nothing turns at the landing; the facing settles while it is a ball */
+            const d = dive ? dive.s : R.opp(e.a), hD = dive ? diveH : P0().h, Dv = ANIM.dive;
+            const from = P0(), to = poseAt(e.c, e.a, e.f), thL = angOf(d);
+            const ex = cx(cur.c) + DX[d] * cs / 2, ey = cy(cur.c) + DY[d] * cs / 2;
+            const n = dive ? dive.thru.length + 1 : 1, lift = d === cur.a ? Dv.lift * cs : 0, upx = Math.cos(from.th), upy = Math.sin(from.th);
+            addSeg("dive", Math.min(0.42, 0.14 + n * 0.07), e, function (u, f) {
+              const q = ease(u);
+              if (q < 0.2) { const k = q / 0.2, j = Math.sin(Math.PI * k) * lift; f.x = from.x + (ex - from.x) * k + upx * j; f.y = from.y + (ey - from.y) * k + upy * j; }
+              else { const k = (q - 0.2) / 0.8; f.x = ex + (to.x - ex) * k; f.y = ey + (to.y - ey) * k; }
+              f.th = lerpAng(from.th, thL, smooth(u / Dv.tuck[1]), hD);
+              f.h = u < Dv.tuck[1] ? hD : to.h; f.hs = u >= Dv.tuck[1]; f.k = K_DIVE;
             }, { clip: true });
-            s.p0 = Object.assign({}, s.p0, { th: angOf(d) });
-            s.p1 = Object.assign({}, s.p1, { th: angOf(d) });
-            (function (c, a) { at(function () { V.rings.push({ x: cx(c) + DX[a] * V.cs / 2, y: cy(c) + DY[a] * V.cs / 2, r: 0, col: COL.ink, life: 0.4, t: 0 }); }); })(e.c, e.a);
+            (function (c, a) { at(function () { V.rings.push({ x: cx(c) + DX[a] * cs / 2, y: cy(c) + DY[a] * cs / 2, r: 0, col: COL.ink, life: 0.4, t: 0 }); }); })(e.c, e.a);
             dive = null;
             break;
           }
           case "warp": {
-            const from = P0(), to = poseAt(e.c, e.a, e.f);
-            addSeg("warp", 0.34, e, function (u) { return u < 0.5 ? { x: from.x, y: from.y } : { x: to.x, y: to.y }; });
-            (function (c) { at(function () { burst(cx(c), cy(c), COL.portal, 14, 0.9); }); })(e.c);
+            /* crouch, stretch thin and tall, shrink into a point at the portal's centre as a few sparks streak into it;
+               the twin flares, and the stickman pops out of it squashed wide (the squash spring overshoots tall, then
+               settles). Hidden at the switch, so "up" and the facing change there */
+            const from = P0(), to = poseAt(e.c, e.a, e.f), Wp = ANIM.warp;
+            const q0 = { x: cx(cur.c), y: cy(cur.c) }, q1 = { x: cx(e.c), y: cy(e.c) };
+            const s = addSeg("warp", 0.34, e, function (u, f) {
+              let sg;
+              if (u < 0.5) { sg = 1 - smooth((u - Wp.gone[0]) / (Wp.gone[1] - Wp.gone[0])); lerpTo(f, q0, from, sg); f.th = from.th; f.h = from.h; }
+              else { sg = easeOut(clamp((u - 0.5) / Wp.pop, 0, 1)); lerpTo(f, q1, to, sg); f.th = to.th; f.h = to.h; f.hs = true; }
+              f.sc = sg; f.k = K_WARP;
+            });
+            (function (x, y) { at(function () { sink(x, y, COL.portal, ANIM.warp.sink); }, s.t0 + s.d * 0.14); })(q0.x, q0.y);
+            (function (x, y) { at(function () { burst(x, y, COL.portal, 14, 0.9); V.rings.push({ x: x, y: y, r: 0, col: COL.portal, life: 0.35, t: 0 }); }, s.t0 + s.d * 0.5); })(q1.x, q1.y);
             break;
           }
           case "pull": {
-            const from = P0(), to = poseAt(e.c, e.a, e.f);
-            addSeg("pull", 0.05, e, function (u) { return { x: from.x + (to.x - from.x) * u, y: from.y + (to.y - from.y) * u }; });
+            /* a magnet's pull: flying head first (arms reaching for it, legs trailing), its anchor held back from the
+               cell centre so the body is inside the cell it is passing */
+            const d = e.a, back = ANIM.pull.back * cs, to = poseAt(e.c, e.a, e.f), thF = angOf(d), hF = -to.h;
+            const tgt = { x: cx(e.c) - DX[d] * back, y: cy(e.c) - DY[d] * back };
+            const from = fly ? { x: fly.x, y: fly.y, th: thF, h: hF } : P0();
+            addSeg("pull", 0.05, e, function (u, f) {
+              lerpTo(f, from, tgt, u); f.th = lerpAng(from.th, thF, easeOut(u), from.h); f.h = hF; f.k = K_PULL;
+            });
+            fly = tgt;
             break;
           }
           case "hold": {
-            const from = P0(), to = poseAt(e.c, e.a, e.f);
-            addSeg("hold", 0.08, e, function (u) { return { x: from.x + (to.x - from.x) * u, y: from.y + (to.y - from.y) * u }; });
+            /* the magnet holds it, feet on its face. After a pull: a forward half flip, feet first onto it (0.12 s, was
+               0.08); from another wall of the same cell: a hop onto it; already on its face: brace where it stands */
+            const to = poseAt(e.c, e.a, e.f), from = fly ? { x: fly.x, y: fly.y, th: angOf(e.a), h: -to.h } : P0(), H = ANIM.hop;
+            const mode = fly ? 1 : cur.a === e.a ? 0 : 2, qx = cx(e.c), qy = cy(e.c), mid = ANIM.hold.mid * cs;
+            /* the flip turns about the body's middle (not its feet, which would sweep the head through the walls) */
+            const m0 = { x: from.x + Math.cos(from.th) * mid, y: from.y + Math.sin(from.th) * mid }, m1 = { x: to.x + Math.cos(to.th) * mid, y: to.y + Math.sin(to.th) * mid };
+            addSeg("hold", mode === 1 ? ANIM.hold.flip : 0.08, e, function (u, f) {
+              if (mode === 1) {
+                /* the body keeps going towards the magnet (ease out) while it turns (ease in-out), so it does not dip back */
+                const v = ease(u), k = easeOut(u); f.th = lerpAng(from.th, to.th, v, from.h);
+                f.x = m0.x + (m1.x - m0.x) * k - Math.cos(f.th) * mid; f.y = m0.y + (m1.y - m0.y) * k - Math.sin(f.th) * mid;
+                f.h = v < 0.5 ? from.h : to.h; f.hs = true;
+              }
+              else if (mode === 2) {
+                const v = ease(clamp((u - H.hold) / (1 - H.hold), 0, 1)), w = 1 - v;
+                f.x = w * w * from.x + 2 * v * w * qx + v * v * to.x; f.y = w * w * from.y + 2 * v * w * qy + v * v * to.y;
+                f.th = lerpAng(from.th, to.th, v, from.h); f.h = v < 0.5 ? from.h : to.h; f.hs = true;
+              } else { f.x = to.x; f.y = to.y; f.th = to.th; f.h = to.h; }
+              f.k = K_HOLD;
+            }, { mode: mode });
+            fly = null;
             (function (m) { at(function () { V.rings.push({ x: cx(m), y: cy(m), r: 0, col: COL.magnet, life: 0.4, t: 0 }); }); })(e.m);
             break;
           }
@@ -196,16 +448,11 @@ const RENDER = (function () {
       let s = null;
       for (const g of a.segs) if (a.t >= g.t0 && a.t < g.t0 + g.d) { s = g; break; }
       if (!s) return;
-      const u = clamp((a.t - s.t0) / s.d, 0, 1);
-      if (s.kind === "tick") { V.sawShow = { from: s.saws[0], to: s.saws[1], u: ease(u) }; return; }
-      const p = s.path(s.kind === "run" || s.kind === "pull" ? u : ease(u));
-      const f = V.fig;
-      f.x = p.x; f.y = p.y; f.clip = !!s.clip; f.sc = 1;
-      if (s.kind === "windup") { f.th = lerpAng(s.p0.th, s.th1, easeOut(u), s.dir); f.h = s.p0.h; f.pose = "crouch"; f.crouch = Math.sin(u * Math.PI) * 0.6 + u * 0.4; }
-      else if (s.kind === "dive") { f.th = s.p0.th; f.h = s.p1.h; f.pose = "dive"; }
-      else if (s.kind === "warp") { f.th = u < 0.5 ? s.p0.th : s.p1.th; f.h = u < 0.5 ? s.p0.h : s.p1.h; f.sc = u < 0.5 ? 1 - u * 2 : (u - 0.5) * 2; f.pose = "idle"; }
-      else { f.th = lerpAng(s.p0.th, s.p1.th, u); f.h = u < 0.5 ? s.p0.h : s.p1.h; f.pose = s.kind === "pull" ? "fly" : s.kind === "hold" || s.kind === "regrip" ? "idle" : "run"; }
-      f.ph = (f.ph || 0) + dt * 9;
+      const u = clamp((a.t - s.t0) / s.d, 0, 1), f = V.fig;
+      /* the clock's tick after the move: the stickman stands where the move left it */
+      if (s.kind === "tick") { V.sawShow = { from: s.saws[0], to: s.saws[1], u: ease(u) }; f.k = K_IDLE; f.clip = false; return; }
+      f.clip = !!s.clip; f.sc = 1; f.hs = false; f.seg = s; f.u = u;
+      s.put(u, f);
     }
 
     /* ---------- effects ---------- */
@@ -216,10 +463,27 @@ const RENDER = (function () {
         V.parts.push({ x: x, y: y, vx: Math.cos(an) * v, vy: Math.sin(an) * v, life: 0.45 + Math.random() * 0.4, t: 0, col: col, sz: (chunky ? 0.09 : 0.05) * V.cs * (0.6 + Math.random()), sq: !!chunky });
       }
     }
+    /* n sparks streaking into (x, y) from round it (the portal swallowing the stickman) */
+    function sink(x, y, col, n) {
+      for (let i = 0; i < n; i++) {
+        const an = (i + Math.random() * 0.6) / n * TAU, r = V.cs * (0.42 + Math.random() * 0.3), sx = x + Math.cos(an) * r, sy = y + Math.sin(an) * r;
+        V.parts.push({ x: sx, y: sy, x0: sx, y0: sy, tx: x, ty: y, vx: 0, vy: 0, life: 0.14 + Math.random() * 0.06, t: 0, col: col, sz: Math.max(1, V.cs * 0.035) });
+      }
+    }
+    /* a little ink dust from a foot: (x, y) on screen, thrown along (dx, dy) */
+    function puff(x, y, dx, dy, n) {
+      if (RM) return;
+      const D = ANIM.run.dust;
+      for (let i = 0; i < n; i++) {
+        const a = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.8, v = D[0] * V.cs * (0.5 + Math.random() * 0.8);
+        V.parts.push({ x: x, y: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: D[1] * (0.7 + Math.random() * 0.6), t: 0, col: COL.ink, sz: D[2] * V.cs * (0.6 + Math.random() * 0.7), al: 0.4 });
+      }
+    }
     function kick(k) { if (V.shakeOn) V.shake = Math.max(V.shake, k); }
     function deathFx(why) {
       const f = V.fig, col = why === "laser" ? COL.laser : why === "spike" ? COL.spike : why === "saw" ? COL.saw : why === "seen" ? COL.eye : COL.ink;
-      burst(f.x, f.y, col, 22, 1.3); burst(f.x, f.y, COL.ink, 10, 0.8, true);
+      const bx = f.x + Math.cos(f.th) * V.cs * 0.3, by = f.y + Math.sin(f.th) * V.cs * 0.3;   /* the body's middle, not its feet */
+      burst(bx, by, col, 22, 1.3); burst(bx, by, COL.ink, 10, 0.8, true);
       V.flash = 1; kick(0.6); f.pose = "dead";
     }
     function winFx(c) {
@@ -227,9 +491,10 @@ const RENDER = (function () {
       V.rings.push({ x: cx(c), y: cy(c), r: 0, col: COL.chest, life: 0.8, t: 0 });
     }
     V.bump = function (d) {
-      /* a swipe that does nothing: a small nudge towards it */
+      /* a swipe that does nothing: a small lean (and step) towards it and a recoil, the head lagging (see poseIdle) */
       if (V.anim || !V.fig) return;
-      V.nudge = { d: d, t: 0 };
+      const f = V.fig, ux = Math.cos(f.th), uy = Math.sin(f.th), hs = A.hx < 0 ? -1 : 1;
+      A.bx = (DX[d] * -uy + DY[d] * ux) * hs; A.by = DX[d] * ux + DY[d] * uy; A.bd = d; A.bumpT = A.ac;
     };
 
     /* ---------- drawing ---------- */
@@ -551,76 +816,302 @@ const RENDER = (function () {
         c.fillText(String(left), X + w + cs * 0.02, Y - cs * 0.01);
       }
     }
-    /* the stickman: drawn in its own frame (x along its facing, y up from the wall it stands on), in cell units */
-    function drawFig(c, f, t) {
-      if (!f || f.sc <= 0.01) return;
-      const cs = V.cs, ux = Math.cos(f.th), uy = Math.sin(f.th), gx = -uy * f.h, gy = ux * f.h;
-      let nx = 0, ny = 0;
-      if (V.nudge) {
-        const k = Math.sin(clamp(V.nudge.t / 0.16, 0, 1) * Math.PI) * cs * 0.07;
-        nx = DX[V.nudge.d] * k; ny = DY[V.nudge.d] * k;
+    /* ---------- the stickman's animation ----------
+       Every frame (modelled on shkr's stick()): the state from the segment being played (or idle, the win, the death),
+       its target pose, the offset a state change left decaying away (springs for the hands, and for the whole body
+       settling into idle), the head lagging the body's changes of speed, and the one-off reactions (push-off, skid,
+       landings, the magnet's jerk, the warp's pop, a bump) layered on. The result is A.D, which drawFig draws. */
+    function poseIdle(p) {
+      const I = ANIM.idle, ac = A.ac;
+      copyPose(p, POSE.idle);
+      if (!RM) {
+        /* breathing, the arms swaying a beat behind it */
+        const b = Math.sin(TAU * I.breath * ac), b2 = Math.sin(TAU * I.breath * ac - 1.1);
+        p[HIP + 1] += I.rise * 0.3 * b; p[NECK + 1] += I.rise * b; p[HEAD + 1] += I.rise * 1.2 * b;
+        p[H1] += I.sway * b2; p[H2] += I.sway * 0.8 * b2; p[H1 + 1] += I.rise * 0.6 * b2; p[H2 + 1] += I.rise * 0.6 * b2;
+        /* now and then a secondary action, eased in, held, eased out */
+        if (A.act) {
+          const q = (ac - A.actT) / I.act;
+          if (q >= 1) { A.act = 0; A.actAt = ac + I.every[0] + rnd() * (I.every[1] - I.every[0]); }
+          else {
+            const e = smooth(q / 0.25) * (1 - smooth((q - 0.7) / 0.3));
+            if (A.act === 1) { p[HEAD] += 0.07 * e; p[HEAD + 1] += 0.03 * e; p[NECK] += 0.02 * e; }          /* a glance ahead, chin up */
+            else if (A.act === 2) { p[HEAD] -= 0.05 * e; p[HEAD + 1] -= 0.01 * e; p[NECK] -= 0.015 * e; }    /* a look back */
+            else if (A.act === 3) {                                                                          /* weight onto one foot */
+              const k = 0.07 * e * A.actS;
+              p[HIP] += k; p[HIP + 1] -= 0.03 * e; p[NECK] += k * 0.8; p[HEAD] += k * 0.8; p[H1] += k * 0.8; p[H2] += k * 0.8;
+            } else {                                                                                         /* a shoulder roll */
+              const r = Math.sin(TAU * q) * 0.035 * e, l = (1 - Math.cos(TAU * q)) * 0.02 * e;
+              p[NECK] += r; p[NECK + 1] += l; p[HEAD] += r * 0.7; p[HEAD + 1] += l; p[H1] += r * 1.3; p[H2] += r * 1.3;
+            }
+          }
+        } else if (A.key === K_IDLE && ac >= A.actAt) { A.act = 1 + ((rnd() * 4) | 0); A.actT = ac; A.actS = rnd() < 0.5 ? -1 : 1; }
       }
-      const s = cs * f.sc * 1.14;
+      /* the end of what came before: a skid out of a dash, a landing crouch, a brace against a magnet */
+      let tq = ac - A.brakeT; if (tq < ANIM.brake.t) mixPose(p, p, POSE.skid, (1 - tq / ANIM.brake.t) ** 2);
+      tq = ac - A.landT; if (tq < A.landD) mixPose(p, p, POSE.crouch, (1 - tq / A.landD) ** 2);
+      tq = ac - A.braceT; if (tq < ANIM.hold.t) mixPose(p, p, POSE.brace, (1 - tq / ANIM.hold.t) ** 2);
+      /* a bump: lean (and step) towards the swipe, recoil a little past rest, the head a beat behind */
+      tq = ac - A.bumpT;
+      if (tq < ANIM.bump.t) {
+        const Bm = ANIM.bump, e = bumpEnv(tq / Bm.t), eh = bumpEnv(tq / Bm.t - 0.14), lx = A.bx, ly = A.by;
+        p[HIP] += lx * Bm.lean * 0.4 * e; p[NECK] += lx * Bm.lean * e; p[HEAD] += lx * Bm.lean * 1.2 * eh;
+        p[H1] += lx * Bm.lean * 1.1 * e; p[H2] += lx * Bm.lean * 1.1 * e;
+        if (lx > 0.5) p[F1] += Bm.step * Math.max(0, e); else if (lx < -0.5) p[F2] -= Bm.step * Math.max(0, e);
+        if (ly > 0.5) { for (let i = 1; i < F1; i += 2) p[i] += Bm.rise * e; p[H1 + 1] += Bm.rise * e; p[H2 + 1] += Bm.rise * e; p[HEAD + 1] += Bm.rise * (eh - e); }
+        else if (ly < -0.5) { mixPose(p, p, POSE.crouch, 0.35 * Math.max(0, e)); p[HEAD + 1] -= 0.04 * (e - eh); }
+      }
+    }
+    function poseWrap(p, f) {
+      const W = ANIM.wrap, u = f.u, w = Math.sin(Math.PI * u);
+      poseRun(p, A.dist / ANIM.run.stride);
+      /* crouch and lean into the corner at the apex */
+      p[HIP + 1] -= W.crouch * w * 0.8; p[NECK + 1] -= W.crouch * w; p[HEAD + 1] -= W.crouch * w; p[H1 + 1] -= W.crouch * w; p[H2 + 1] -= W.crouch * w;
+      p[ROT] -= W.lean * w;
+      /* the trailing foot keeps to the face it is leaving and swings round last: turned back by the part of the turn it
+         has not made yet (a point on the old face turns the other way in the body's frame) */
+      const lag = Math.PI / 2 * Math.max(0, (f.wr || 0) - smooth((u - W.lag) / (1 - W.lag)));
+      if (lag > 0) { const i = p[F2] < p[F1] ? F2 : F1, c = Math.cos(lag), s = Math.sin(lag), x = p[i], y = p[i + 1]; p[i] = x * c - y * s; p[i + 1] = x * s + y * c; }
+    }
+    /* sz: 1 for a turn, ANIM.hop.regrip (smaller) for a regrip */
+    function poseHop(p, f, sz) {
+      const H = ANIM.hop, u = f.u;
+      copyPose(p, POSE.idle);
+      mixPose(p, p, POSE.crouch, H.crouch * sz * (1 - smooth((u - H.hold * 0.5) / 0.3)));
+      mixPose(p, p, POSE.hop, sz * Math.sin(Math.PI * smooth((u - H.hold) / (1 - H.hold))));
+    }
+    function poseWind(p, f) {
+      const w = smooth(f.u / 0.75);
+      copyPose(p, POSE.idle); mixPose(p, p, POSE.wind, w); p[ROT] += ANIM.dive.lean * w;   /* lean back: the anticipation */
+    }
+    function poseDive(p, f) {
+      const Dv = ANIM.dive, u = f.u, b = smooth((u - Dv.tuck[0]) / (Dv.tuck[1] - Dv.tuck[0])), k = smooth((u - Dv.unroll[0]) / (Dv.unroll[1] - Dv.unroll[0]));
+      mixPose(p, POSE.wind, POSE.dive, smooth(u / Dv.launch));   /* stretched out head first, arms over the head */
+      if (b > 0) mixPose(p, p, POSE.ball, b);                     /* curled into the ball */
+      if (k > 0) mixPose(p, p, POSE.crouch, k);                   /* unrolled into a landing crouch */
+      p[ROT] = k > 0 ? A.spin0 * (1 - k) : A.spin;                /* spinning, then rolling forward to upright */
+    }
+    function posePull(p) {
+      const P = ANIM.pull;
+      copyPose(p, POSE.fly); p[ROT] = -P.lean;
+      if (!RM) { const fl = P.flutter * Math.sin(TAU * P.hz * A.ac); p[F1] += fl; p[F2] -= fl; p[F1 + 1] += fl * 0.5; p[F2 + 1] -= fl * 0.5; p[H1] += fl * 0.3; }
+    }
+    function poseHold(p, f) {
+      const u = f.u, m = f.seg.mode;
+      if (m === 1) { mixPose(p, POSE.fly, POSE.tuck, smooth(u / 0.45)); if (u > 0.5) mixPose(p, p, POSE.brace, smooth((u - 0.5) / 0.5)); }
+      else if (m === 2) { poseHop(p, f, 0.7); mixPose(p, p, POSE.brace, smooth((u - 0.55) / 0.45)); }
+      else copyPose(p, POSE.brace);
+    }
+    function poseWarp(p, f) {
+      const W = ANIM.warp, u = f.u;
+      copyPose(p, POSE.idle);
+      if (u < 0.5) {
+        const t = smooth((u - W.thin[0]) / (W.thin[1] - W.thin[0]));
+        mixPose(p, p, POSE.crouch, Math.sin(Math.PI * clamp(u / W.crouch, 0, 1)) * 0.8);
+        mixPose(p, p, POSE.reach, t);
+        A.wx = 1 - 0.62 * t; A.wy = 1 + 0.5 * t;   /* thin and tall */
+      } else { mixPose(p, p, POSE.cheer, 0.45 * (1 - smooth((u - 0.5) / 0.4))); A.wx = A.wy = 1; }
+    }
+    function poseWin(p) {
+      const W = ANIM.win, hp = W.hops, n = hp.length, tw = A.ac - A.winT, last = hp[n - 3] + hp[n - 2];
+      copyPose(p, POSE.idle);
+      mixPose(p, p, POSE.cheer, smooth((tw - hp[0]) / 0.2));   /* arms thrown up on the first jump, and kept up */
+      let lift = 0, cr = tw < hp[0] ? 0.8 * smooth(tw / hp[0]) : tw < last ? W.crouch : 0;
+      for (let i = 0; i < n; i += 3) {
+        const j = (tw - hp[i]) / hp[i + 1], k = hp[i + 2] / hp[2];
+        if (j < 0 || j >= 1) continue;
+        lift = hp[i + 2] * 4 * j * (1 - j);
+        cr = (i ? W.crouch : 0.8) * (1 - smooth(j / 0.3)) + (i < n - 3 ? W.crouch : 0) * smooth((j - 0.7) / 0.3);
+        p[STR] = 0.14 * k * (1 - smooth(j / 0.5));                                       /* stretched on the way up */
+        p[F1 + 1] += 0.14 * k * Math.sin(Math.PI * j); p[F2 + 1] += 0.1 * k * Math.sin(Math.PI * j);   /* knees up */
+      }
+      if (cr > 0) mixPose(p, p, POSE.crouch, cr);
+      if (!RM && tw > last) { const b = Math.sin(TAU * ANIM.idle.breath * A.ac); p[NECK + 1] += 0.02 * b; p[HEAD + 1] += 0.025 * b; }
+      for (let i = 1; i < ROT; i += 2) p[i] += lift;
+    }
+    /* screen position of local point (lx, ly) on the wall under the stickman, and a little dust thrown from it */
+    function footDust(f, lx, dir, n) {
+      const S0 = V.cs * ANIM.size, ux = Math.cos(f.th), uy = Math.sin(f.th), hs = A.hx < 0 ? -1 : 1, gx = -uy * hs, gy = ux * hs;
+      puff(f.x + gx * lx * S0 + ux * 0.05 * S0, f.y + gy * lx * S0 + uy * 0.05 * S0, gx * dir + ux * 0.7, gy * dir + uy * 0.7, n);
+    }
+    function land(sq, d) { A.landT = A.ac; A.landD = d; A.sq = Math.max(A.sq, sq); footDust(V.fig, 0.2, 1, 2); footDust(V.fig, -0.2, -1, 2); }
+
+    function animate(dt) {
+      const f = V.fig; if (!f) return;
+      A.ac += dt;
+      const ac = A.ac, An = ANIM, B = An.blend, P = A.P, T = A.T, O = A.O, Vv = A.Vv, D = A.D;
+      const k = f.pose === "dead" ? K_DEAD : V.won ? K_WIN : V.anim && f.k !== undefined ? f.k : K_IDLE;
+      if (k === K_DEAD) {
+        if (A.key !== K_DEAD) {
+          /* hit pose: thrown back, head and arms up, for the moment before the burst takes over; then hidden */
+          A.key = K_DEAD; A.deadT = ac; copyPose(D, P); D[ROT] += 0.35;
+          if (D[BALL] < 0.5) { D[HEAD] = D[NECK] - 0.1; D[HEAD + 1] = D[NECK + 1] + 0.2; D[H1] = D[NECK] - 0.12; D[H1 + 1] = D[NECK + 1] + 0.5; D[H2] = D[NECK] - 0.4; D[H2 + 1] = D[NECK + 1] + 0.32; }
+        }
+        return;
+      }
+      /* how the anchor moved: distance (drives the sprint and the ball's spin) and speed in the body's frame (the head lag) */
+      const S0 = V.cs * An.size, ux = Math.cos(f.th), uy = Math.sin(f.th), hs = A.hx < 0 ? -1 : 1, gx = -uy * hs, gy = ux * hs;
+      let dx = f.x - A.px, dy = f.y - A.py; A.px = f.x; A.py = f.y;
+      const jump = A.snap || dt < 0.004 || k === K_WARP || Math.hypot(dx, dy) > V.cs * (dt * 30 + 0.25);
+      if (jump) dx = dy = 0;
+      const dd = Math.hypot(dx, dy) / S0;
+      let dvx = 0, dvy = 0;
+      if (!jump) { const vx = (dx * gx + dy * gy) / S0 / dt, vy = (dx * ux + dy * uy) / S0 / dt; dvx = vx - A.vx; dvy = vy - A.vy; A.vx = vx; A.vy = vy; }
+      /* facing: at once when the segment says so (hidden, tucked or mid-turn), else turned round through edge-on */
+      if (A.snap || f.hs) { A.hx = A.hFrom = A.hTo = f.h; }
+      else {
+        if (f.h !== A.hTo) { A.hFrom = A.hx; A.hTo = f.h; A.hT0 = ac; }
+        if (A.hx !== A.hTo) { const q = (ac - A.hT0) / An.face.t; A.hx = q >= 1 ? A.hTo : A.hFrom + (A.hTo - A.hFrom) * smooth(q); }
+      }
+      /* one-off reactions to a change of state */
+      const was = A.key;
+      if (k !== was && !A.snap) {
+        if (k === K_IDLE) {
+          A.act = 0; A.actAt = ac + An.idle.every[0] + rnd() * (An.idle.every[1] - An.idle.every[0]);
+          if (was === K_RUN || was === K_WRAP) { A.brakeT = ac; A.sq = Math.max(A.sq, An.brake.sq); footDust(f, 0.44, 1, 3); }
+          else if (was === K_HOP) land(An.hop.sq, An.hop.land);
+          else if (was === K_DIVE) land(An.dive.sq, An.dive.land);
+          else if (was === K_HOLD) { A.braceT = ac; A.sq = Math.max(A.sq, An.hold.sq); A.kick = An.hold.jerk * 0.7; }
+        } else if (was === K_HOP) A.sq = Math.max(A.sq, An.hop.sq * 0.6);   /* a turn lands straight into its dash */
+        if ((k === K_RUN || k === K_WRAP) && was !== K_RUN && was !== K_WRAP) {
+          A.dist = An.run.phase * An.run.stride; A.uRun = An.run.phase;
+          if (k === K_RUN) { A.kick = -An.run.push; footDust(f, -0.15, -1, 2); }   /* push off: a lean forward, blended away */
+        }
+        if (k === K_HOLD && f.seg && f.seg.mode === 0) { A.kick = An.hold.jerk; A.sq = Math.max(A.sq, An.hold.sq); }   /* stopped dead: jerked back */
+        if (k === K_DIVE) { A.spin = 0; A.unroll = false; }
+        if (k === K_WARP) A.popped = false;
+        if (k === K_WIN) { A.winT = ac; A.winP = 0; }
+      }
+      if (k !== K_WARP) A.wx = A.wy = 1;
+      if (k === K_RUN || k === K_WRAP) A.dist += dd;
+      if (k === K_DIVE) {
+        /* the ball spins as it goes (shkr's rolling plus flair). Fully curled, the limbs are hidden and the quills repeat
+           every third of a turn, so the spin is kept within one third: unrolling then rolls forward at most a third */
+        const Dv = An.dive, b = smooth((f.u - Dv.tuck[0]) / (Dv.tuck[1] - Dv.tuck[0]));
+        if (f.u < Dv.unroll[0]) { A.spin -= Math.min(An.ball.step, dd / An.ball.r * An.ball.flair) * b; if (b > 0.99) { A.spin %= T3; if (A.spin <= 0) A.spin += T3; } }
+        else if (!A.unroll) { A.unroll = true; A.spin0 = A.spin; }
+      }
+      if (k === K_WARP && f.u >= 0.5 && !A.popped) { A.popped = true; A.sq = An.warp.sq; A.sqv = 0; }   /* out of the twin, squashed wide */
+      if (k === K_WIN) {
+        const hp = An.win.hops, tw = ac - A.winT;
+        for (let i = 0; i < hp.length; i += 3) { const te = hp[i] + hp[i + 1]; if (A.winP < te && tw >= te) A.sq = Math.max(A.sq, An.win.sq * hp[i + 2] / hp[2] + 0.12); }
+        A.winP = tw;
+      }
+      /* the target pose */
+      switch (k) {
+        case K_RUN: poseRun(T, A.dist / An.run.stride); break;
+        case K_WRAP: poseWrap(T, f); break;
+        case K_HOP: poseHop(T, f, f.seg.small ? An.hop.regrip : 1); break;
+        case K_WIND: poseWind(T, f); break;
+        case K_DIVE: poseDive(T, f); break;
+        case K_WARP: poseWarp(T, f); break;
+        case K_PULL: posePull(T); break;
+        case K_HOLD: poseHold(T, f); break;
+        case K_WIN: poseWin(T); break;
+        default: poseIdle(T);
+      }
+      /* blend: on a state change the offset to the new target is kept and decays (or springs) away */
+      if (A.snap) { copyPose(P, T); O.fill(0); Vv.fill(0); A.sq = A.sqv = A.hdx = A.hdy = A.hvx = A.hvy = A.vx = A.vy = A.kick = 0; }
+      else {
+        if (k !== was) {
+          A.rate = (k === K_RUN ? B.run : k === K_WRAP ? B.wrap : k === K_HOP ? B.hop : k === K_WIND ? B.wind : k === K_DIVE ? B.dive :
+            k === K_WARP ? B.warp : k === K_PULL ? B.pull : k === K_HOLD ? B.hold : k === K_WIN ? B.win : B.idle) * (RM ? B.rm : 1);
+          for (let i = 0; i < NP; i++) { O[i] = P[i] - T[i]; if (!SPR[i]) Vv[i] = 0; }
+          O[ROT] = wrapPi(P[ROT] - T[ROT]);
+        }
+        if (A.kick) { O[ROT] += A.kick; A.kick = 0; }
+        const kd = Math.exp(-dt * A.rate), idle = k === K_IDLE && !RM, w = A.rate * An.hands.spring, z = An.hands.damp, wi = A.rate, zi = B.idleDamp;
+        const n = Math.ceil(w * dt / 0.3), h = dt / n;
+        for (let i = 0; i < NP; i++) {
+          if (SPR[i] && !RM) for (let j = 0; j < n; j++) { Vv[i] += (-w * w * O[i] - 2 * z * w * Vv[i]) * h; O[i] += Vv[i] * h; }
+          else if (idle && i < ROT) for (let j = 0; j < n; j++) { Vv[i] += (-wi * wi * O[i] - 2 * zi * wi * Vv[i]) * h; O[i] += Vv[i] * h; }
+          else O[i] *= kd;
+        }
+        /* squash & stretch: a spring, so a squash overshoots into a stretch and settles */
+        const Q = An.squash, wq = TAU * Q.hz, zq = RM ? 1 : Q.damp, nq = Math.ceil(wq * dt / 0.3), hq = dt / nq;
+        for (let j = 0; j < nq; j++) { A.sqv += (-wq * wq * A.sq - 2 * zq * wq * A.sqv) * hq; A.sq += A.sqv * hq; }
+      }
+      for (let i = 0; i < NP; i++) P[i] = T[i] + O[i];
+      A.key = k;
+      /* head lag: the head trails the body's changes of speed (a dash's start and stop, landings) */
+      if (!RM && !A.snap) {
+        const Hd = An.head, w = TAU * Hd.hz, n = Math.ceil(w * dt / 0.3), h = dt / n;
+        A.hvx -= dvx * Hd.kick; A.hvy -= dvy * Hd.kick;
+        for (let j = 0; j < n; j++) {
+          A.hvx += (-w * w * A.hdx - 2 * Hd.damp * w * A.hvx) * h; A.hdx += A.hvx * h;
+          A.hvy += (-w * w * A.hdy - 2 * Hd.damp * w * A.hvy) * h; A.hdy += A.hvy * h;
+        }
+        if (Math.abs(A.hdx) > Hd.max) { A.hdx = Math.sign(A.hdx) * Hd.max; A.hvx = 0; }
+        if (Math.abs(A.hdy) > Hd.max) { A.hdy = Math.sign(A.hdy) * Hd.max; A.hvy = 0; }
+      }
+      copyPose(D, P); D[HEAD] += A.hdx; D[HEAD + 1] += A.hdy;
+      /* dust: a puff from each push-off foot as it leaves the wall */
+      if (k === K_RUN && !jump) {
+        const Rn = An.run, u = (A.dist / Rn.stride) % 1, du = u - A.uRun + (u < A.uRun - 0.5 ? 1 : 0), st = Rn.stance;
+        for (let leg = 0; leg < 2 && du > 0 && du < 0.5; leg++) {
+          const a = ((leg ? st + 0.5 : st) - A.uRun + 1) % 1;
+          if (a > 0 && a <= du) footDust(f, Rn.contact - Rn.stride * st, -1, 1);
+        }
+        A.uRun = u;
+      }
+      A.snap = false;
+    }
+
+    /* ---------- the stickman, drawn ----------
+       In its own frame: x along its facing (hx mirrors it, and squeezes it edge-on while it turns round), y up from the
+       wall it stands on, in units of ANIM.size cells. Over a black wall the black silhouette gets a light edge: the
+       same shapes drawn once more underneath, a little wider, in ANIM.rim.col, clipped to the walls near it */
+    function wallClip(c, x, y) {
+      const L = V.L, cs = V.cs, ix = Math.floor((x - V.ox) / cs), iy = Math.floor((y - V.oy) / cs);
+      let any = false;
+      for (let yy = iy - 2; yy <= iy + 2; yy++) for (let xx = ix - 2; xx <= ix + 2; xx++) {
+        if (xx < 0 || yy < 0 || xx >= L.W || yy >= L.H || !R.solid(L, V.vs, yy * L.W + xx)) continue;
+        if (!any) { c.save(); c.beginPath(); any = true; }
+        c.rect(V.ox + xx * cs, V.oy + yy * cs, cs, cs);
+      }
+      if (any) c.clip();
+      return any;
+    }
+    /* shkr's drawPose without the scarf. e: extra stroke width (the rim pass), col: colour, S: css px per unit */
+    function body(c, e, col, S) {
+      const p = A.D, st = p[STR], m = p[BALL];
+      c.scale((1 + A.sq * 0.2 - st * 0.5) * A.wx, (1 - A.sq * 0.26 + st) * A.wy);
+      const hx = p[HIP], hy = p[HIP + 1], nx = p[NECK], ny = p[NECK + 1], mx = (hx + nx) / 2, my = (hy + ny) / 2;
       c.save();
-      c.transform(gx * s, gy * s, -ux * s, -uy * s, f.x + nx, f.y + ny);
-      /* local: +x forward, +y up (we flipped y so up is positive) -> canvas y is "down" in local, so draw with y negated */
-      c.lineCap = "round"; c.lineJoin = "round";
-      c.strokeStyle = COL.ink; c.fillStyle = COL.ink;
-      const lw = 0.075;
-      const P = function (x, y) { return [x, -y]; };
-      let hip = [0, 0.24], neck = [0, 0.46], head = [0, 0.565], lf = [-0.07, 0.0], rf = [0.07, 0.0], lk = [-0.04, 0.12], rk = [0.06, 0.12];
-      let la = [-0.1, 0.32], ra = [0.1, 0.32], lh = [-0.12, 0.22], rh = [0.12, 0.22];
-      const pose = f.pose, ph = f.ph || 0;
-      if (pose === "idle") {
-        const b = Math.sin(t * 2.2) * 0.008;
-        neck[1] += b; head[1] += b;
-        la = [-0.07, 0.36]; lh = [-0.1, 0.24]; ra = [0.07, 0.36]; rh = [0.11, 0.25];
-      } else if (pose === "run" || pose === "fly") {
-        const sw = Math.sin(ph * 2.2), lean = pose === "fly" ? 0.16 : 0.1;
-        hip = [0.02, 0.23]; neck = [lean, 0.44]; head = [lean + 0.035, 0.54];
-        lf = [sw * 0.13, 0.0 + Math.max(0, -sw) * 0.04]; rf = [-sw * 0.13, Math.max(0, sw) * 0.04];
-        lk = [0.04 + sw * 0.07, 0.12]; rk = [0.04 - sw * 0.07, 0.12];
-        la = [lean - 0.02 - sw * 0.06, 0.34]; lh = [lean - sw * 0.14, 0.27]; ra = [lean - 0.02 + sw * 0.06, 0.34]; rh = [lean + sw * 0.14, 0.27];
-        if (pose === "fly") { lh = [lean + 0.2, 0.5]; rh = [lean + 0.18, 0.44]; la = [lean + 0.1, 0.46]; ra = [lean + 0.1, 0.42]; }
-      } else if (pose === "crouch") {
-        const k = f.crouch || 0;
-        hip = [-0.02 * k, 0.24 - 0.1 * k]; neck = [0.06 * k, 0.46 - 0.14 * k]; head = [0.08 * k, 0.565 - 0.15 * k];
-        lk = [0.06, 0.1 - 0.02 * k]; rk = [0.1, 0.1 - 0.02 * k];
-        la = [0.1, 0.4 - 0.1 * k]; lh = [0.04 + 0.12 * k, 0.5]; ra = [0.12, 0.38 - 0.1 * k]; rh = [0.06 + 0.12 * k, 0.48];
-      } else if (pose === "dive") {
-        /* head first, arms over the head, legs together */
-        hip = [0, 0.24]; neck = [0, 0.48]; head = [0, 0.58];
-        la = [-0.03, 0.62]; lh = [-0.02, 0.74]; ra = [0.03, 0.62]; rh = [0.02, 0.74];
-        lf = [-0.02, 0.0]; rf = [0.02, 0.0]; lk = [-0.02, 0.12]; rk = [0.02, 0.12];
-      } else if (pose === "win") {
-        const b = Math.abs(Math.sin(t * 6)) * 0.04;
-        hip[1] += b; neck[1] += b; head[1] += b; lk[1] += b * 0.5; rk[1] += b * 0.5;
-        la = [-0.08, 0.5 + b]; lh = [-0.14, 0.66 + b]; ra = [0.08, 0.5 + b]; rh = [0.14, 0.66 + b];
-      } else if (pose === "dead") {
-        c.restore(); return;
-      }
-      /* a soft white halo so it reads on the white trail and the dark walls alike */
-      const lines = function () {
+      if (p[ROT]) { c.translate(mx, my); c.rotate(p[ROT]); c.translate(-mx, -my); }
+      c.lineCap = "round"; c.lineJoin = "round"; c.strokeStyle = c.fillStyle = col;
+      if (m < 0.97) {
+        /* solid black silhouette: far arm, far leg, near leg, near arm in one path, a thicker torso, the head (with
+           its 1px light rim) */
+        const shx = nx + (hx - nx) * 0.1, shy = ny + (hy - ny) * 0.1;
         c.beginPath();
-        const mv = function (p) { const q = P(p[0], p[1]); c.moveTo(q[0], q[1]); }, ln = function (p) { const q = P(p[0], p[1]); c.lineTo(q[0], q[1]); };
-        mv(lf); ln(lk); ln(hip); ln(rk); ln(rf);
-        mv(hip); ln(neck);
-        mv(lh); ln(la); ln([neck[0], neck[1] - 0.06]); ln(ra); ln(rh);
-        c.stroke();
-      };
-      c.strokeStyle = "rgba(255,255,255,.9)"; c.lineWidth = lw + 0.06; lines();
-      c.beginPath(); const hq = P(head[0], head[1]); c.arc(hq[0], hq[1], 0.105, 0, TAU); c.fillStyle = "rgba(255,255,255,.9)"; c.fill();
-      c.strokeStyle = COL.ink; c.lineWidth = lw; lines();
-      c.fillStyle = COL.ink; c.beginPath(); c.arc(hq[0], hq[1], 0.078, 0, TAU); c.fill();
+        ik(c, shx, shy, p[H2], p[H2 + 1], 0.3, 0.3, p[ED]); ik(c, hx, hy, p[F2], p[F2 + 1], 0.44, 0.44, p[KD]);
+        ik(c, hx, hy, p[F1], p[F1 + 1], 0.44, 0.44, p[KD]); ik(c, shx, shy, p[H1], p[H1 + 1], 0.3, 0.3, p[ED]);
+        c.lineWidth = 0.132 + e; c.stroke();
+        c.beginPath(); c.moveTo(hx, hy); c.lineTo(nx, ny); c.lineWidth = 0.172 + e; c.stroke();
+        c.beginPath(); c.arc(p[HEAD], p[HEAD + 1], 0.22 + e / 2, 0, TAU); c.fill();
+        if (!e) { c.globalAlpha = 1 - m; c.lineWidth = 1 / S; c.strokeStyle = RIM; c.stroke(); c.globalAlpha = 1; }
+      }
       c.restore();
+      if (m > 0.03) ballShape(c, mx, my, ANIM.ball.r * smooth((m - 0.15) / 0.7) + e / 2, m, p[ROT], A.key === K_DIVE ? Math.PI / 2 : -9, S, e ? col : null);
+    }
+    function drawFig(c) {
+      const f = V.fig;
+      if (!f || f.sc <= 0.01 || (A.key === K_DEAD && A.ac - A.deadT >= ANIM.hit.t)) return;
+      const cs = V.cs, ux = Math.cos(f.th), uy = Math.sin(f.th), hx = A.hx >= 0 ? Math.max(0.12, A.hx) : Math.min(-0.12, A.hx), S = cs * ANIM.size * f.sc;
+      let x = f.x, y = f.y;
+      const tb = A.ac - A.bumpT;
+      if (tb < ANIM.bump.t) { const e = bumpEnv(tb / ANIM.bump.t) * ANIM.bump.shift * cs; x += DX[A.bd] * e; y += DY[A.bd] * e; }
+      const a = -uy * hx * S, b = ux * hx * S, cc = ux * S, d = uy * S;
+      if (!f.clip && wallClip(c, x, y)) { c.transform(a, b, cc, d, x, y); body(c, ANIM.rim.px * 2 / S, ANIM.rim.col, S); c.restore(); }
+      c.save(); c.transform(a, b, cc, d, x, y); body(c, 0, COL.ink, S); c.restore();
     }
 
     /* ---------- one frame ---------- */
     V.frame = function (dt, time) {
       V.time = time;
       if (!V.L) return;
-      step(dt);
-      if (V.nudge) { V.nudge.t += dt; if (V.nudge.t > 0.16) V.nudge = null; }
+      step(dt); animate(dt);
       const c = ctx, dpr = V.dpr;
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
       c.clearRect(0, 0, V.w, V.h);
@@ -638,9 +1129,8 @@ const RENDER = (function () {
           c.save(); c.beginPath();
           const L = V.L;
           for (let i = 0; i < L.N; i++) if (open(i)) c.rect(V.ox + (i % L.W) * V.cs, V.oy + ((i / L.W) | 0) * V.cs, V.cs, V.cs);
-          c.clip(); drawFig(c, f, time); c.restore();
-        } else drawFig(c, f, time);
-        if (!V.anim && f.pose === "run") f.pose = "idle";
+          c.clip(); drawFig(c); c.restore();
+        } else drawFig(c);
       }
       /* rings and particles */
       for (let i = V.rings.length - 1; i >= 0; i--) {
@@ -652,8 +1142,16 @@ const RENDER = (function () {
       for (let i = V.parts.length - 1; i >= 0; i--) {
         const p = V.parts[i]; p.t += dt;
         if (p.t >= p.life) { V.parts.splice(i, 1); continue; }
+        const k = p.t / p.life;
+        if (p.tx !== undefined) {
+          /* drawn into a point: a streak that speeds up as it closes in */
+          const e = k * k, e2 = k * k * 0.36;
+          c.globalAlpha = Math.min(1, (1 - k) * 3); c.strokeStyle = p.col; c.lineWidth = p.sz; c.lineCap = "round";
+          c.beginPath(); c.moveTo(p.x0 + (p.tx - p.x0) * e2, p.y0 + (p.ty - p.y0) * e2); c.lineTo(p.x0 + (p.tx - p.x0) * e, p.y0 + (p.ty - p.y0) * e); c.stroke();
+          c.globalAlpha = 1; continue;
+        }
         p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= Math.pow(0.04, dt); p.vy *= Math.pow(0.04, dt);
-        c.globalAlpha = 1 - p.t / p.life; c.fillStyle = p.col;
+        c.globalAlpha = (1 - k) * (p.al || 1); c.fillStyle = p.col;
         if (p.sq) c.fillRect(p.x - p.sz / 2, p.y - p.sz / 2, p.sz, p.sz); else { c.beginPath(); c.arc(p.x, p.y, p.sz, 0, TAU); c.fill(); }
         c.globalAlpha = 1;
       }
