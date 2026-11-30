@@ -132,3 +132,5 @@ Progress and settings are saved in the browser's `localStorage` under the key `l
 ## Credits
 
 The UI (tokens, type, chips, bars, the play orb, the wipe, the home level card, the Levels grid, the overlay cards and panels) is ported from [hiyroscript/shkr](https://github.com/hiyroscript/shkr), itself from hiyroscript/vl.
+
+The stickman is shkr's runner without its scarf: the same side-on black silhouette, proportions, stroke weights, two-bone IK limbs and curled-up ball, and the same kind of view-only animation layer (pose targets, decaying blend offsets, springs). Its tunables are in `ANIM` at the top of `js/render.js`.
