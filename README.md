@@ -1,0 +1,134 @@
+# Light's Translocation
+
+A wall-walking maze game. Dash along the walls, dive through them, never cross your own trail.
+
+30 levels, 15 obstacles, no build step: it is a static page with a canvas, a stylesheet and four plain scripts.
+
+## How to play
+
+**Controls**
+
+| Input | What it does |
+|---|---|
+| Swipe (touch) | Move in the swipe's direction |
+| Arrow keys or WASD | Move up / right / down / left |
+| `R` | Restart the current run |
+| `Esc` | Pause during a run; close Settings or Levels |
+| `←` / `→` on the home screen | Browse levels |
+| `Enter` / `Space` on the home screen | Play the selected level |
+
+On the pause card **quit**, and on the cleared card **home**, are hold buttons: press and hold them to confirm.
+
+**The goal** is to reach the chest.
+
+**The stickman always stands on a wall.** Every move is one swipe, and what it does depends on what is directly ahead:
+
+- **Dash**: swipe along the wall you stand on, and you run along it until it ends: at a corner (a wall ahead) or at an edge (the wall stops).
+- **Wrap**: if the wall ends right where you are, you round its edge onto its next face and keep dashing along that face.
+- **Turn**: in a corner, swipe away from the wall you stand on and you turn onto the wall in front of you and dash along it. Anywhere else, that swipe does nothing.
+- **Phase (dive)**: swipe into a wall that has open floor somewhere behind it, and you pass through every wall cell in that row and land on its far side, feet on it. Phasing leaves no trail. If there is nothing behind the wall, the swipe does nothing.
+
+Dashes, wraps and turns paint every floor cell they touch with your trail. **Entering a cell you have already painted ends the run**, by any move, a phase landing included. A run also ends if you hit an obstacle or are left with nothing to hold on to. When a run ends, or you are stuck with no move left, the level restarts automatically and the attempt counter goes up.
+
+**Stars and par.** Each level has a par: the fewest cells any solution can fill. Stars are awarded on clearing from how many cells you filled (`starsFor` / `starBands` in `js/rules.js`). With `extra` = cells filled − par:
+
+| Result | Condition |
+|---|---|
+| Rainbow (all three stars turn rainbow) | `extra ≤ 0`: you matched par |
+| Three stars | `extra ≤ max(1, ceil(par × 0.25))` |
+| Two stars | `extra ≤ max(2, ceil(par × 0.6))` |
+| One star | anything else that reaches the chest |
+
+For example, with par 6: rainbow at 6 cells, three stars at 8 or fewer, two at 10 or fewer. Internally the rainbow tier is star value 4; it is shown as three rainbow stars, not a fourth star. The HUD shows the stars your current fill would earn, and the par as "min". Your best stars and fewest cells per level are saved. Clearing a level unlocks the next one.
+
+## Obstacles
+
+A new obstacle comes in on every odd level, with a card and a live preview the first time you play that level (unless you turn the cards off in Settings).
+
+| Obstacle | Level | What it does |
+|---|---|---|
+| Laser | 1 | A beam across the path. Dash into it and you're zapped, so find a wall to dive through instead. |
+| Spike block | 3 | Standing on any face of it ends the run, and a dash along a wall can carry you onto it. |
+| Warded wall | 5 | Runes seal this wall: you can't dive through it. You can still stand on it and dash along it. |
+| Goo | 7 | Sticky floor. A dash that runs into goo stops right there. |
+| Crumbling block | 9 | It holds you while you stand on it, then collapses into open floor the moment you let go. |
+| Key and gates | 11 | Gates are solid and can't be dived through. Run over the key and every gate opens. |
+| Pulse laser | 13 | Flips every move: on for one move, off for the next. A solid beam is on for your next move; a dotted one is off. |
+| Sentry | 15 | An eye in the wall that watches its row and column. You can dash through its sight, but never end a move in it. |
+| One-way wall | 17 | You can dive through it only the way its arrows point. |
+| Switch blocks | 19 | Landing on the switch stops you and swaps the blocks: magenta ones open, teal ones close, and back again next time. |
+| Portals | 21 | Enter one and you come out of its twin. Coming out leaves no trail, but its twin's cell must still be clear. |
+| Null field | 23 | Inside the hatched field you can't dive: not out of it, and not into it. |
+| Magnet | 25 | Enter any cell in a magnet's row or column and it pulls you straight across onto its face, painting the cells on the way. |
+| Light shards | 27 | The chest stays sealed until you have taken every shard. Passing a sealed chest counts as an ordinary cell. |
+| Saw | 29 | Runs back and forth on its track, one cell for every move you make. Don't meet it, and don't stop where it's going. |
+
+### Map characters
+
+Levels in `js/levels.js` are drawn as arrays of strings, one character per cell (`CHARS` in `js/rules.js`):
+
+| Char | Meaning | Char | Meaning |
+|---|---|---|---|
+| `#` | wall | `E` | sentry |
+| `.` | floor | `U` `R` `D` `L` | one-way wall (dive only this way) |
+| `S` | start | `w` | switch |
+| `C` | chest | `r` | magenta block |
+| `-` | laser | `b` | teal block |
+| `^` | spike block | `p` `q` | portals (a twin pair) |
+| `X` | warded wall | `n` | null field |
+| `g` | goo | `M` | magnet |
+| `%` | crumbling block | `*` | light shard |
+| `k` | key | `s` | saw |
+| `G` | gate | `o` | saw track |
+| `~` `=` | pulse laser, on during even (`~`) or odd (`=`) moves | | |
+
+## Running locally
+
+There is no build step and there are no dependencies. Either open `index.html` directly in a browser, or serve the folder:
+
+```bash
+python3 -m http.server
+```
+
+and visit <http://localhost:8000>.
+
+GitHub Pages is enabled for this repository; it serves the files as they are. All paths in `index.html` are relative, so the game works from a subpath such as `/ltrn/`.
+
+## Project structure
+
+```
+index.html       markup: the canvas, the home / Settings / Levels screens, the HUD, toast and card overlay
+css/style.css    all styles
+js/rules.js      RULES: movement, trail and obstacle rules (pure, no DOM)
+js/levels.js     OBSTACLES, the 30 LEVELS, the obstacle-card DEMOS and the HOME_DEMO strip
+js/render.js     RENDER: draws a maze and the stickman on a canvas and animates a move's events
+js/game.js       screens, cards, HUD, input, saved progress and the main loop
+```
+
+**How the pieces fit.** `rules.js` is the single source of truth for movement: `RULES.move(level, state, direction)` applies one swipe to a state and returns the list of events it caused (cells painted, phases, wraps, a death, the win). It touches no DOM, so it loads in Node as well as the browser. `levels.js` is pure data. `render.js` draws a level on a canvas and plays a move's events back as an animation; the game, the home screen's demo and each obstacle card's preview get their own view. `game.js` owns everything else: the screens, the overlay cards, the HUD, keyboard and swipe input, saved progress and the `requestAnimationFrame` loop. Every move the player makes, and every demo, goes through `RULES.move`.
+
+**Script order matters.** The four files are plain classic scripts (no modules, no `defer`/`async`) that share the page's global scope: `rules.js` sets `RULES`, and `levels.js` and `render.js` declare the top-level constants `OBSTACLES`, `LEVELS`, `DEMOS`, `HOME_DEMO` and `RENDER`. `game.js` reads all of them as soon as it runs and looks up the page's elements immediately, so it must load last, after all of the markup. That is why the `<script>` tags sit at the end of `<body>` in the order rules → levels → render → game.
+
+**Using the rules from Node.** `rules.js` and `levels.js` export through `module.exports` when it exists:
+
+```bash
+node -e "const R=require('./js/rules.js'); const {LEVELS}=require('./js/levels.js'); const L=R.compile(LEVELS[0]), st=R.newState(L); for (const c of LEVELS[0].sol) R.move(L, st, R.DN.indexOf(c)); console.log(st.won, st.used, LEVELS[0].par)"
+```
+
+Each level's `sol` is one solution that fills exactly `par` cells, written as `U R D L` moves.
+
+**Missing tools.** Comments in the code refer to `tools/solve.js` (the optimal solver), `tools/test-rules.js`, `tools/gen.js`, `tools/bake.js` and `tools/demos.js`. Those files are not included in this repository.
+
+## Settings and saved data
+
+Settings has two switches and a reset:
+
+- **Screen shake**: a small shake when a block collapses or a run ends.
+- **Obstacle cards**: show the card with a live preview when a level brings in a new obstacle.
+- **Reset progress**: asks for confirmation, then clears all unlocks, stars, best counts and attempts. The two settings are kept.
+
+Progress and settings are saved in the browser's `localStorage` under the key `lightstranslocation.v1`: the selected level, the highest unlocked level, the two settings, and for each level whether it is cleared, its best stars, its fewest cells filled and its number of attempts.
+
+## Credits
+
+The UI (tokens, type, chips, bars, the play orb, the wipe, the home level card, the Levels grid, the overlay cards and panels) is ported from [hiyroscript/shkr](https://github.com/hiyroscript/shkr), itself from hiyroscript/vl.
