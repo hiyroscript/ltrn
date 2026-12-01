@@ -1748,12 +1748,21 @@ const RENDER = (function () {
       }
     }
     /* a laser or pulse laser: the beam (on: shimmering, a fleck of light running along it; a pulse laser off: a
-       faint dotted ghost of it), then the emitters (cached), their lenses' light, and on a pulse laser's emitters a
-       lamp, lit for the move it is on, dark with a charging flicker for the move it is off */
+       faint dotted ghost of it), with the emitters behind and in front of it (cached), their lenses' light, and on
+       a pulse laser's emitters a lamp, lit for the move it is on, dark with a charging flicker for the move it is off */
     function laserLive(c, i, t) {
       const L = V.L, cs = V.cs, pulse = L.kind[i] === T.PULSE, on = !pulse || R.pulseOn(L, i, V.vs.t);
       const col = pulse ? COL.pulse : COL.laser, rgb = pulse ? "255,61,181" : "255,41,82", G = laserGeo(i), bx = cellBox(i, cs * 0.3);
       const A = proj(G.ends[0].x, G.ends[0].y, OB.housing.beam), B = proj(G.ends[1].x, G.ends[1].y, OB.housing.beam);
+      /* painter's order: an emitter whose lens faces the viewer stands behind its beam (the beam comes out towards
+         us), so it is drawn first; one whose lens faces away stands in front of the beam's far end, so it is drawn
+         after. Each set is cached on its own */
+      const facing = function (e) { return sees([-DX[e.d], -DY[e.d], 0], e.x, e.y, OB.housing.beam); };
+      const emitters = function (front) {
+        if (!G.ends.some(function (e) { return e.box && facing(e) === front; })) return;
+        cached(c, (front ? "lzhF" : "lzhB") + i, bx[0], bx[1], bx[2], bx[3], function (x) { clipFloor(x); for (const e of G.ends) if (e.box && facing(e) === front) housing(x, e, rgb); });
+      };
+      emitters(true);
       if (on) {
         c.save(); c.globalAlpha = RM ? 1 : 0.88 + 0.12 * Math.sin(t * 23 + i * 1.7) * Math.sin(t * 7.3 + i);
         cached(c, "beam" + i, bx[0], bx[1], bx[2], bx[3], function (x) { clipFloor(x); beamArt(x, G, rgb, col); });
@@ -1767,7 +1776,7 @@ const RENDER = (function () {
         c.save(); c.strokeStyle = "rgba(" + rgb + ",.9)"; c.lineWidth = Math.max(1.5, cs * 0.045); c.lineCap = "round"; c.setLineDash([cs * 0.04, cs * 0.1]);
         c.lineDashOffset = RM ? 0 : -t * cs * 0.25; c.beginPath(); c.moveTo(A[0], A[1]); c.lineTo(B[0], B[1]); c.stroke(); c.restore();
       }
-      cached(c, "lzh" + i, bx[0], bx[1], bx[2], bx[3], function (x) { clipFloor(x); for (const e of G.ends) if (e.box) housing(x, e, rgb); });
+      emitters(false);
       for (const e of G.ends) {
         if (!e.box) continue;
         const p = proj(e.x, e.y, OB.housing.beam), seen = sees([-DX[e.d], -DY[e.d], 0], e.x, e.y, OB.housing.beam);
