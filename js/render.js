@@ -10,7 +10,7 @@ const RENDER = (function () {
   "use strict";
   const R = RULES, T = R.T, DX = R.DX, DY = R.DY;
   const COL = {
-    page: "#EDEFF2", path: "#C6CDD7", wall: "#0A0A10", trail: "#F3E9D2", ink: "#0A0A10",
+    page: "#EDEFF2", path: "#C6CDD7", wall: "#0A0A10", trail: "#E4EEFB", ink: "#0A0A10",
     laser: "#FF2952", spike: "#FF9F1A", ward: "#6A4DFF", goo: "#1FE05C", crumble: "#B5F51B", key: "#FFC400", pulse: "#FF3DB5",
     eye: "#1FA8FF", ow: "#19E3E3", red: "#EE3DFF", blue: "#19E8A6", portal: "#A64DFF", null: "#7A8290", magnet: "#3D6BFF",
     gem: "#FFEE1A", saw: "#FF5B2E", chest: "#FFC400"
@@ -2139,7 +2139,7 @@ const RENDER = (function () {
       /* the trail: paint on the floor of every painted cell (and the joins between neighbours) in one path, filled
          once. It lies on the floor, down where the walls' faces end, so it is seen only where the floor is (the walls'
          tops and faces in front hide it as they hide the floor), under everything standing there (V.cacheUp, then
-         the live parts). Its colour (COL.trail) is a warm off-white, so the white stickman stands out on it */
+         the live parts). Its colour (COL.trail) is a pale blue-white, so the white stickman stands out on it */
       c.save(); clipDeep(c); atDepth(c, 1);
       c.fillStyle = COL.trail;
       const inset = cs * 0.08;
