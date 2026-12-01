@@ -155,7 +155,7 @@ D = 1.0 × par                      // cells in the optimal solution
   + (needPhase ? 3 : 0)
 ```
 
-The weights were fixed before any level was designed. Level 1's score is D₁, and level *n*'s target is Tₙ = D₁ × 1.10^(n−1), so level 30 is about 15.9× level 1. Every level's D must be within ±2% of its target, and every level must score 1.07 to 1.13 times the level before it, so none is easier than the last. `node tools/difficulty.js` prints n, name, D, Tₙ, the error and the ratio for each level, and exits non-zero if any level misses its band (or if a measure gives up, some floor is never used, or an obstacle doesn't matter).
+The weights were fixed before any level was designed. Level 1's score is D₁, and level *n*'s target is Tₙ = D₁ × 1.10^(n−1), so level 30 is about 15.9× level 1. Level 1 is a gentle tutorial (par 6, four swipes, one dive past a laser) and scores D₁ = 22.5; level 30 scores about 353. Every level's D must be within ±2% of its target, and every level must score 1.07 to 1.13 times the level before it, so none is easier than the last. `node tools/difficulty.js` prints n, name, D, Tₙ, the error and the ratio for each level, and exits non-zero if any level misses its band (or if a measure gives up, some floor is never used, or an obstacle doesn't matter).
 
 ## Settings and saved data
 

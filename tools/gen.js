@@ -20,8 +20,10 @@
    keeps the best few. The score wants the targets (moves, par, dives), choices and traps, a quick way that isn't the
    cheap one, and every obstacle mattering; with targetD, a difficulty score (tools/difficulty.js) as close to it as
    can be; and for looks: no unused floor, no scraps of floor, few wall/floor checkerboards, a start on the floor, close
-   to the map it began from. It proposed the candidate maps for js/levels.js, which were then picked and touched up by
-   hand and re-checked by tools/check-levels.js and tools/difficulty.js.
+   to the map it began from; with minFirst, that many live first swipes (wFirst and wStart weigh those and the start on
+   the floor). spec.zones (rows like the map's, "n" or ".") makes a wall flipped open there null field instead of plain
+   floor, so a maze of null field stays one field. It proposed the candidate maps for js/levels.js, which were then
+   picked and touched up by hand and re-checked by tools/check-levels.js and tools/difficulty.js.
 
    node tools/gen.js 7              measure level 7 of js/levels.js
    node tools/gen.js all            measure every level
