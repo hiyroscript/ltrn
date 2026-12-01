@@ -51,7 +51,7 @@
   /* ---------------- canvas views ---------------- */
   const cv = $("#cv");
   const view = RENDER.create(cv);           /* the game */
-  const homeView = RENDER.create(cv, { maxCell: 44, ground: true });   /* the home screen's demo, on the same canvas */
+  const homeView = RENDER.create(cv, { maxCell: 44 });   /* the home screen's demo, on the same canvas */
 
   /* ---------------- screens ---------------- */
   const SCREENS = ["home", "settings", "levels"];
