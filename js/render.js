@@ -845,10 +845,18 @@ const RENDER = (function () {
           if (kindOf(Math.abs(i), i === 0) !== kind) continue;
           const x = snap(ax + i * step, widths[kind]); c.moveTo(x, 0); c.lineTo(x, ph);
         }
-        /* rows up from the seam, and on down below it */
-        if (kind !== AXIS) for (let j = Math.floor((seam - ph) / step); seam - j * step > 0; j++) {
-          if (j === 0 || kindOf(Math.abs(j)) !== kind) continue;
-          const y = snap(seam - j * step, widths[kind]); c.moveTo(0, y); c.lineTo(pw, y);
+        /* rows counted out from the maze on both sides, up from its top edge and down from its bottom edge, so a
+           major line falls as far below the maze as above it whatever the maze's height; and beside it, counted from
+           the nearer of the two (the edges themselves are the seams, drawn below) */
+        if (kind !== AXIS) {
+          for (let j = 1; seam - j * step > 0 || base + j * step < ph; j++) {
+            if (kindOf(j) !== kind) continue;
+            for (const yy of [seam - j * step, base + j * step]) if (yy > 0 && yy < ph) { const y = snap(yy, widths[kind]); c.moveTo(0, y); c.lineTo(pw, y); }
+          }
+          for (let j = 1; seam + j * step < base - step / 2; j++) {
+            if (kindOf(Math.min(j, Math.round((base - seam) / step) - j)) !== kind) continue;
+            const y = snap(seam + j * step, widths[kind]); c.moveTo(0, y); c.lineTo(pw, y);
+          }
         }
         strokeKind(c, kind, widths);
       }
