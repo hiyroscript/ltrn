@@ -147,6 +147,25 @@ const RENDER = (function () {
      reduced motion). rgb, the glow's blur (units, at full breath) and the halo's radius (units) and strength */
   const AURA = { rgb: "255,255,255", glow: .34, halo: 1.2, haloA: .6, hz: .45, breathe: .18 };
   const PHONES = "#000";                  /* its headphones */
+  /* the music it is listening to: black notes that pop out of the headphones now and then, float away from its head
+     (up and a little behind it, in its own "up"), sway, and fade. every: seconds between notes (random in the range);
+     life (s); size (cells, a note's height at full size); speed (cells/s, slowing as they go); beam: the share drawn
+     as a beamed pair. Drawing only (V.frame), so they never touch the animation or the rules; none under reduced
+     motion */
+  const NOTES = { col: "#000", every: [.5, 1], life: 1.8, size: .22, speed: .62, beam: .4 };
+  /* one note, in its own frame: y up, 1 = its height, the (first) head at the origin. Eighth note: a tilted oval
+     head, a stem and a curled flag; beamed pair: two heads and stems under one thick beam */
+  function noteGlyph(c, beamed) {
+    c.beginPath(); c.ellipse(0, 0, .2, .14, .4, 0, TAU);
+    if (beamed) c.ellipse(.52, .1, .2, .14, .4, 0, TAU);
+    c.fill();
+    c.lineWidth = .075; c.lineCap = "butt";
+    c.beginPath(); c.moveTo(.17, .05); c.lineTo(.17, .86);
+    if (beamed) { c.moveTo(.69, .15); c.lineTo(.69, .96); }
+    else { c.moveTo(.17, .84); c.quadraticCurveTo(.25, .66, .42, .6); c.quadraticCurveTo(.5, .52, .4, .36); }
+    c.stroke();
+    if (beamed) { c.beginPath(); c.moveTo(.135, .76); c.lineTo(.725, .86); c.lineTo(.725, 1); c.lineTo(.135, .9); c.closePath(); c.fill(); }
+  }
   /* black headphones on the head (centre x, y; ux, uy: the head's up, from the neck through it), seen side on like
      the rest of the figure: the near ear cup on the side of the head, a little behind its middle, and the band, one
      even line running from the cup straight up the side of the head to its top, ending on the head's outline (a
@@ -308,7 +327,7 @@ const RENDER = (function () {
     const ctx = cv.getContext("2d");
     const V = {
       cv: cv, ctx: ctx, dpr: 1, w: 0, h: 0, L: null, vs: null, cs: 32, ox: 0, oy: 0, area: null,
-      anim: null, fig: null, parts: [], rings: [], flash: 0, shake: 0, shakeOn: true, time: 0, dead: null, won: false,
+      anim: null, fig: null, parts: [], rings: [], notes: [], noteT: 0.4, flash: 0, shake: 0, shakeOn: true, time: 0, dead: null, won: false,
       paintT: {}, cache: null, cacheKey: "", cacheX: 0, cacheY: 0, soft: null, room: null, vpx: 0, vpy: 0, deep: 1, floorPath: null, roomKey: "", sawShow: null, faint: !!opt.faint,
       maxCell: opt.maxCell || 64
     };
@@ -348,6 +367,7 @@ const RENDER = (function () {
     };
     V.setLevel = function (L, st) {
       V.L = L; V.vs = R.clone(st); V.anim = null; V.parts = []; V.rings = []; V.dead = null; V.won = false; V.flash = 0;
+      V.notes = []; V.noteT = 0.4; A.ear = null;
       V.paintT = {}; V.cacheKey = ""; V.sawShow = null; V.layout();
       V.fig = poseAt(st.c, st.a, st.f); V.fig.pose = "idle";
       /* a fresh stickman: no blend, no pending reactions, the same idle actions every time */
@@ -1482,6 +1502,40 @@ const RENDER = (function () {
       hg.addColorStop(0, "rgba(" + AURA.rgb + "," + AURA.haloA * br + ")"); hg.addColorStop(0.45, "rgba(" + AURA.rgb + "," + AURA.haloA * br * 0.4 + ")"); hg.addColorStop(1, "rgba(" + AURA.rgb + ",0)");
       c.fillStyle = hg; c.beginPath(); c.arc(gx, gy, hr, 0, TAU); c.fill();
       c.transform(a, b, cc, d, 0, 0); body(c, S, AURA.glow * S * p.m * V.dpr * br); c.restore();
+      /* where its head is on screen (its pose put through the same squash, rotation and frame body() draws with), its
+         up and facing there, and px per cell: the music notes come out of the headphones here (see music) */
+      const st = D[STR], sx = (1 + A.sq * 0.2 - st * 0.5) * A.wx, sy = (1 - A.sq * 0.26 + st) * A.wy;
+      const mx = (D[HIP] + D[NECK]) / 2, my = (D[HIP + 1] + D[NECK + 1]) / 2, cr = Math.cos(D[ROT]), sr = Math.sin(D[ROT]);
+      const lx = D[HEAD] - mx, ly = D[HEAD + 1] - my, qx = (mx + lx * cr - ly * sr) * sx, qy = (my + lx * sr + ly * cr) * sy, sg = hx < 0 ? -1 : 1;
+      A.ear = { x: p.dx + (a * qx + cc * qy) * p.m, y: p.dy + (b * qx + d * qy) * p.m, ux: ux, uy: uy, fx: -uy * sg, fy: ux * sg, s: cs * f.sc * p.m };
+    }
+    /* the music (see NOTES): now and then a note pops out of the headphones while it is up and about (not curled into
+       the ball, going through a portal or dead); every note floats on, sways and fades, wherever it is now */
+    function music(c, dt) {
+      const e = A.ear; A.ear = null;
+      if (!RM && e && V.fig && A.D[BALL] < 0.4 && A.key !== K_DEAD && V.fig.k !== K_WARP && (V.noteT -= dt) <= 0) {
+        V.noteT = NOTES.every[0] + Math.random() * (NOTES.every[1] - NOTES.every[0]);
+        /* up out of the head and a little behind it (now and then a little ahead), at a slight random angle */
+        const back = (Math.random() < 0.8 ? -1 : 1) * (0.25 + Math.random() * 0.45), sp = NOTES.speed * e.s * (0.85 + Math.random() * 0.3);
+        let vx = e.ux + e.fx * back, vy = e.uy + e.fy * back; const l = Math.hypot(vx, vy); vx /= l; vy /= l;
+        V.notes.push({ x: e.x + e.ux * 0.12 * e.s, y: e.y + e.uy * 0.12 * e.s, vx: vx * sp, vy: vy * sp, px: -vy, py: vx, ux: e.ux, uy: e.uy, s: e.s,
+          t: 0, ph: Math.random() * TAU, tilt: (Math.random() - 0.5) * 0.5, beamed: Math.random() < NOTES.beam });
+      }
+      const L = NOTES.life;
+      for (let i = V.notes.length - 1; i >= 0; i--) {
+        const n = V.notes[i]; n.t += dt;
+        if (n.t >= L) { V.notes.splice(i, 1); continue; }
+        const k = n.t / L, slow = Math.pow(0.45, dt);
+        n.x += n.vx * dt; n.y += n.vy * dt; n.vx *= slow; n.vy *= slow;
+        /* pop: grows past full size and settles (an overshoot ease); fades in fast, out over the last 45% */
+        const q = Math.min(1, k / 0.16), pop = q < 1 ? 1 + 2.4 * Math.pow(q - 1, 3) + 1.4 * Math.pow(q - 1, 2) : 1;
+        const al = Math.min(1, k / 0.08) * (k > 0.55 ? 1 - smooth((k - 0.55) / 0.45) : 1);
+        const sw = Math.sin(n.t * 4.2 + n.ph) * 0.06 * n.s, sz = NOTES.size * n.s * pop, rot = n.tilt + Math.sin(n.t * 3.1 + n.ph) * 0.22;
+        if (sz <= 0.1 || al <= 0.01) continue;
+        c.save(); c.globalAlpha = al; c.fillStyle = c.strokeStyle = NOTES.col;
+        c.translate(n.x + n.px * sw, n.y + n.py * sw); c.transform(-n.uy, n.ux, n.ux, n.uy, 0, 0); c.rotate(rot); c.scale(sz, sz);
+        noteGlyph(c, n.beamed); c.restore();
+      }
     }
 
     /* ---------- one frame ---------- */
@@ -1507,6 +1561,8 @@ const RENDER = (function () {
       /* the stickman, seen only over open floor: it is down among the walls (see drawFig), so their tops, nearer, hide
          whatever of it is behind them; and so a dive rolls in and out of the walls */
       if (V.fig) { c.save(); c.translate(V.ox, V.oy); c.clip(V.floorPath); c.translate(-V.ox, -V.oy); drawFig(c); c.restore(); }
+      /* the music it is listening to, over everything round it (not hidden by the walls: it floats up out of the maze) */
+      music(c, dt);
       /* rings and particles */
       for (let i = V.rings.length - 1; i >= 0; i--) {
         const r = V.rings[i]; r.t += dt; const u = r.t / r.life;
