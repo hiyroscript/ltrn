@@ -413,6 +413,26 @@ const LEVELS = [
       "#.#.###n##n.#",
       "###n#C...#n.#",
       "#############"
+    ] },
+  { n: 26, name: "North Pull", par: 44, sol: "ULLDLDRDLDLDLLULURUULURUURRDLLDD",
+    map: [
+      "#############",
+      "#..#...##...#",
+      "#.#.#G..#.#.#",
+      "#.....#.#.###",
+      "#g.##..##..##",
+      "#..C#.##..###",
+      "#..##.##..n##",
+      "#..####n...##",
+      "#n.n#n#....##",
+      "##.nM.#n#..S#",
+      "##..n.#.#nn##",
+      "#.#.#.###.nn#",
+      "#.###..##nnn#",
+      "#.nn#..###nn#",
+      "#.....nn##nn#",
+      "##k.#.n###.n#",
+      "#############"
     ] }
 ];
 /* the scenes on the new-obstacle cards (tools/check-levels.js checks that each plays out as its card says) */
