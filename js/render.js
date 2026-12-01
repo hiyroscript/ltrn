@@ -10,10 +10,54 @@ const RENDER = (function () {
   "use strict";
   const R = RULES, T = R.T, DX = R.DX, DY = R.DY;
   const COL = {
-    page: "#EDEFF2", path: "#C6CDD7", wall: "#0A0A10", trail: "#FFFFFF", ink: "#0A0A10", dot: "rgba(10,10,16,.10)",
+    page: "#EDEFF2", path: "#C6CDD7", wall: "#0A0A10", trail: "#FFFFFF", ink: "#0A0A10",
     laser: "#FF2952", spike: "#FF9F1A", ward: "#6A4DFF", goo: "#1FE05C", crumble: "#B5F51B", key: "#FFC400", pulse: "#FF3DB5",
     eye: "#1FA8FF", ow: "#19E3E3", red: "#EE3DFF", blue: "#19E8A6", portal: "#A64DFF", null: "#7A8290", magnet: "#3D6BFF",
     gem: "#FFEE1A", saw: "#FF5B2E", chest: "#FFC400"
+  };
+  /* ---------------- the maze's look ----------------
+     Ported from Alva's Practice Ground (hiyroscript/alva, js/stages/practice-theme.js): the same pale, cool-grey
+     simulation-room material built from one square grid (thin minor lines on every cell, stronger major lines every
+     GRID cells, a darker axis through the centre), its palette, lit edges, seams, contact shadow, ruler and panel
+     joints. The maze is a raised training block standing in that room, seen from a little above and in front and lit
+     from the top left: wall cells are raised blocks of the material, floor cells the block's sunken top, and below the
+     maze hangs the block's front face. Canvas 2D only, no 3D: depth comes from gradients, bevels and soft shadows drawn
+     inside each cell's own rectangle, and from the room and the front face drawn outside the maze. Cells never move.
+     COL above stays as it was for everything drawn on top (obstacles, chests, the trail, the stickman). */
+  const MAZE = {
+    wall: [[0, "#f4f6f8"], [1, "#e2e6eb"]],     /* the room's back wall, canvas top -> seam (the maze's top edge) */
+    pit: [[0, "#e2e6eb"], [1, "#c3cad2"]],      /* the back wall below the seam, seam -> canvas bottom */
+    occlusion: [[0, "rgba(46,56,70,0)"], [1, "rgba(46,56,70,.07)"]],   /* contact shadow on the wall over the block */
+    floor: [[0, "#cfd5dc"], [1, "#dde1e6"]],    /* the block's top: floor cells, the maze's top row -> bottom row */
+    block: [[0, "#98a1ac"], [1, "#a4acb6"]],    /* raised wall blocks' tops (the front and side faces' greys), likewise */
+    face: [[0, "#b3bbc5"], [1, "#98a1ac"]],     /* the block's front face, the maze's bottom edge -> canvas bottom */
+    minor: "rgba(66,78,94,.13)", major: "rgba(66,78,94,.3)", axis: "rgba(48,58,72,.5)",
+    seam: "rgba(48,58,72,.36)", joint: "rgba(48,58,72,.18)", tick: "rgba(38,46,58,.42)",
+    edge: "rgba(255,255,255,.9)",               /* lit edges */
+    shade: "rgba(46,56,70,.3)",                 /* the occlusion colour, as the walls' soft shadow onto the floor */
+    lip: "rgba(255,255,255,.7)",                /* the floor's lit lip along walls below or right of it */
+    lit: "rgba(255,255,255,.55)", dark: "rgba(48,58,72,.32)"   /* the wall blocks' bevels: facing the light, facing away */
+  };
+  const GRID = 5;          /* a major line every GRID cells */
+  const FAR_NEAR = 0.5;    /* the back wall's cell over the maze's: Practice Ground's FAR / NEAR (.55 / 1.1), farther away */
+  const PG_CELL = 70;      /* Practice Ground's grid cell (world units): sets line weights and tick lengths per maze cell */
+  /* line kinds, drawn in this order so stronger lines sit on top; kindOf: grid index (0 on the axis) -> kind */
+  const MINOR = 0, MAJOR = 1, AXIS = 2, KINDS = [MINOR, MAJOR, AXIS];
+  const kindOf = function (i, axis) { return axis ? AXIS : i % GRID === 0 ? MAJOR : MINOR; };
+  /* crisp lines: a width in whole device pixels lands on a pixel boundary (even) or a pixel centre (odd) */
+  const snap = function (v, w) { return w % 2 ? Math.floor(v) + 0.5 : Math.round(v); };
+  /* line widths in device pixels from device px per Practice Ground world unit: majors and the axis always read stronger */
+  const lineWidths = function (scale) {
+    const minor = Math.max(1, Math.round(scale * 0.55)), major = Math.max(minor + 1, Math.round(scale * 1.05));
+    return [minor, major, major];
+  };
+  const strokeKind = function (c, kind, widths) {
+    c.strokeStyle = kind === AXIS ? MAZE.axis : kind === MAJOR ? MAZE.major : MAZE.minor; c.lineWidth = widths[kind]; c.stroke();
+  };
+  const vGrad = function (c, y0, y1, stops) {
+    const g = c.createLinearGradient(0, y0, 0, Math.max(y0 + 1, y1));
+    for (const s of stops) g.addColorStop(s[0], s[1]);
+    return g;
   };
   const TAU = Math.PI * 2;
   const clamp = function (v, a, b) { return v < a ? a : v > b ? b : v; };
@@ -48,7 +92,6 @@ const RENDER = (function () {
     hands: { spring: 1.5, damp: .55 },    /* hand offsets settle as a spring (w = rate * spring), so arms overshoot a little */
     head: { kick: .045, hz: 5, damp: .5, max: .06 },  /* head lag per unit/s of the body's change of speed (starts, stops, landings) */
     squash: { hz: 4.5, damp: .3 },        /* squash & stretch spring: > 0 squashed wide, < 0 stretched tall. Kicks below set it */
-    rim: { px: 1.25, col: "#4A4B54" },    /* light edge round the silhouette where it is over a black wall: width each side (css px), colour */
     face: { t: .09 },                     /* turning round to face the other way while it can be seen (s) */
     /* idle: breathing (Hz, rise in units), the arms' lagging sway, and a secondary action (glance, look back, weight
        shift, shoulder roll) every 3-7 s (seeded per view), each lasting act s */
@@ -183,9 +226,8 @@ const RENDER = (function () {
   }
   /* the curled-up stickman: solid black ball with the head's light rim, three quills that turn with the spin, a glint
      that doesn't, and (full motion only) a fading trail behind it. ta = direction of travel (rad), < -2 none.
-     px = css px per unit (for the 1px rim); col set = the wall rim pass (the disc alone, in that colour) */
-  function ballShape(c, cx, cy, Rb, m, rot, ta, px, col) {
-    if (col) { c.beginPath(); c.arc(cx, cy, Rb, 0, TAU); c.fillStyle = col; c.fill(); return; }
+     px = css px per unit (for the 1px rim) */
+  function ballShape(c, cx, cy, Rb, m, rot, ta, px) {
     if (!RM && m > .5 && ta > -2) {
       c.strokeStyle = COL.ink; c.lineCap = "round";
       const bx = Math.cos(ta), by = Math.sin(ta);
@@ -217,7 +259,8 @@ const RENDER = (function () {
     const V = {
       cv: cv, ctx: ctx, dpr: 1, w: 0, h: 0, L: null, vs: null, cs: 32, ox: 0, oy: 0, area: null,
       anim: null, fig: null, parts: [], rings: [], flash: 0, shake: 0, shakeOn: true, time: 0, dead: null, won: false,
-      paintT: {}, cache: null, cacheKey: "", sawShow: null, faint: !!opt.faint, maxCell: opt.maxCell || 64, ground: !!opt.ground
+      paintT: {}, cache: null, cacheKey: "", cacheX: 0, cacheY: 0, room: null, roomKey: "", sawShow: null, faint: !!opt.faint,
+      maxCell: opt.maxCell || 64
     };
     /* the stickman's animation state (see ANIM): drawn pose P, target T, blend offset O and its spring velocity Vv, the
        pose as drawn this frame D; the state key and its blend rate; the animation clock; the anchor's last position and
@@ -538,52 +581,160 @@ const RENDER = (function () {
       r = Math.min(r, w / 2, h / 2);
       c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
     }
-    function rr(c, x, y, w, h, r) {
+    function rr(c, x, y, w, h, r) { c.beginPath(); rrAdd(c, x, y, w, h, r); }
+    /* adds a rounded rectangle (r: one radius, or [top left, top right, bottom right, bottom left]) to a context's path
+       or a Path2D */
+    function rrAdd(c, x, y, w, h, r) {
       r = Array.isArray(r) ? r : [r, r, r, r];
-      c.beginPath(); c.moveTo(x + r[0], y);
+      c.moveTo(x + r[0], y);
       c.lineTo(x + w - r[1], y); r[1] ? c.arcTo(x + w, y, x + w, y + r[1], r[1]) : c.lineTo(x + w, y);
       c.lineTo(x + w, y + h - r[2]); r[2] ? c.arcTo(x + w, y + h, x + w - r[2], y + h, r[2]) : c.lineTo(x + w, y + h);
       c.lineTo(x + r[3], y + h); r[3] ? c.arcTo(x, y + h, x, y + h - r[3], r[3]) : c.lineTo(x, y + h);
       c.lineTo(x, y + r[0]); r[0] ? c.arcTo(x, y, x + r[0], y, r[0]) : c.lineTo(x, y);
       c.closePath();
     }
-    /* the static layer: walls, floor, and the parts of obstacles that only change with the grid */
+    /* the room (see MAZE): Practice Ground's back wall round and behind the maze, in a layer of its own that is rebuilt
+       only when the canvas or the layout changes, and drawn unshaken (the block shakes, the room doesn't). Its grid is
+       the maze's at FAR_NEAR the size, as it is farther away, with its axis on the maze's centre and its rows counted
+       from the seam, where the block's top (the maze's top edge) meets the wall. Below the seam the wall darkens into
+       the pit; a restrained contact shadow and the seam's line sit where the block meets the wall */
+    function buildRoom() {
+      const L = V.L, cs = V.cs, dpr = V.dpr, pw = cv.width, ph = cv.height;
+      const k = pw + "|" + ph + "|" + cs + "|" + V.ox + "|" + V.oy + "|" + L.W + "|" + L.H;
+      if (V.room && V.roomKey === k) return;
+      const cv2 = V.room || document.createElement("canvas");
+      cv2.width = pw; cv2.height = ph;
+      const c = cv2.getContext("2d"), widths = lineWidths(cs * dpr / PG_CELL);
+      const seam = Math.round(V.oy * dpr), step = cs * FAR_NEAR * dpr, ax = (V.ox + L.W * cs / 2) * dpr;
+      c.fillStyle = vGrad(c, 0, seam, MAZE.wall); c.fillRect(0, 0, pw, seam);
+      if (seam < ph) { c.fillStyle = vGrad(c, seam, ph, MAZE.pit); c.fillRect(0, seam, pw, ph - seam); }
+      for (const kind of KINDS) {
+        c.beginPath();
+        for (let i = Math.ceil(-ax / step); ax + i * step < pw; i++) {
+          if (kindOf(Math.abs(i), i === 0) !== kind) continue;
+          const x = snap(ax + i * step, widths[kind]); c.moveTo(x, 0); c.lineTo(x, ph);
+        }
+        /* rows up from the seam, and on down below it */
+        if (kind !== AXIS) for (let j = Math.floor((seam - ph) / step); seam - j * step > 0; j++) {
+          if (j === 0 || kindOf(Math.abs(j)) !== kind) continue;
+          const y = snap(seam - j * step, widths[kind]); c.moveTo(0, y); c.lineTo(pw, y);
+        }
+        strokeKind(c, kind, widths);
+      }
+      const x0 = Math.round(V.ox * dpr), x1 = Math.round((V.ox + L.W * cs) * dpr), w = widths[MAJOR];
+      c.fillStyle = vGrad(c, seam - step, seam, MAZE.occlusion); c.fillRect(x0, seam - step, x1 - x0, step);
+      c.fillStyle = MAZE.seam; c.fillRect(x0, seam - w, x1 - x0, w);
+      V.room = cv2; V.roomKey = k;
+    }
+    /* the static layer, the block (see MAZE): its front face, the maze's top (raised wall blocks and the sunken floor,
+       with the grid, the soft shadows and the bevels) and the parts of obstacles that only change with the grid. It is
+       laid on whole device pixels: its corner is the device pixel at or before the maze's, less a margin, and all in it
+       is drawn offset by the remainder (fx, fy), so cells land exactly on their rectangles and lines stay crisp at any
+       dpr. It reaches down past the canvas's bottom, so the front face still fills it while the view shakes */
     function buildCache() {
       const L = V.L, vs = V.vs, cs = V.cs, W = L.W, H = L.H, dpr = V.dpr;
-      let k = cs + "|" + vs.crumb + "|" + vs.key + "|" + vs.sw + "|" + V.ox + "|" + V.oy;
+      const k = cs + "|" + vs.crumb + "|" + vs.key + "|" + vs.sw + "|" + V.ox + "|" + V.oy + "|" + V.h + "|" + dpr;
       if (V.cache && V.cacheKey === k) return;
+      const M = 2, bx = Math.floor(V.ox * dpr) - M, by = Math.floor(V.oy * dpr) - M, fx = V.ox * dpr - bx, fy = V.oy * dpr - by;
+      const D = cs * dpr, mw = W * D, mh = H * D;   /* a cell and the maze, device px */
+      const bottom = Math.ceil(Math.max(fy + mh + M, (V.h + cs * 0.25) * dpr - by));
       const cv2 = V.cache || document.createElement("canvas");
-      cv2.width = Math.ceil(W * cs * dpr) + 2; cv2.height = Math.ceil(H * cs * dpr) + 2;
+      cv2.width = Math.ceil(fx + mw) + M; cv2.height = bottom;
+      V.cacheX = bx / dpr; V.cacheY = by / dpr;
       const c = cv2.getContext("2d");
-      c.setTransform(dpr, 0, 0, dpr, 0, 0);
-      c.clearRect(0, 0, W * cs + 2, H * cs + 2);
+      const css = function () { c.setTransform(dpr, 0, 0, dpr, fx, fy); };   /* css px from the maze's top-left corner */
+      const dev = function () { c.setTransform(1, 0, 0, 1, 0, 0); };         /* device px */
+      dev(); c.clearRect(0, 0, cv2.width, cv2.height);
       const op = function (x, y) { return x >= 0 && y >= 0 && x < W && y < H && !R.solid(L, vs, y * W + x); };
-      /* walls: one ink slab with rounded outer corners */
-      c.fillStyle = COL.wall; rr(c, 0, 0, W * cs, H * cs, cs * 0.28); c.fill();
-      const rad = cs * 0.2;
+      const widths = lineWidths(D / PG_CELL), w = widths[MAJOR], unit = D / PG_CELL, R0 = cs * 0.28;
+      /* the grid's majors: a GRID-cell panel centred on the maze's centre column (with an even width, on its centre
+         line), like the stage's axis, and rows counted from the block's front (bottom) edge, as the stage counts its
+         top's rows */
+      const anchor = W % 2 ? (W - GRID) / 2 : W / 2;
+      const colKind = function (e) { return ((e - anchor) % GRID + GRID) % GRID === 0 ? MAJOR : MINOR; };
+      const rowKind = function (j) { return (H - j) % GRID === 0 ? MAJOR : MINOR; };
+
+      /* the block's front face, from behind the maze's rounded bottom corners down past the canvas: a ruler of ticks
+         along its top edge (every half cell, longer every cell and every major line, longest on the axis), faint panel
+         joints every GRID cells down it, and its vertical corners lit on the side that faces the light */
+      const top = fy + mh, X0 = Math.round(fx), X1 = Math.round(fx + mw), ft = Math.round(top - R0 * dpr);
+      c.fillStyle = vGrad(c, top, bottom, MAZE.face); c.fillRect(X0, ft, X1 - X0, bottom - ft);
+      c.beginPath();
+      for (let y = top + GRID * D; y < bottom; y += GRID * D) { const jy = snap(y, widths[MINOR]); c.moveTo(X0, jy); c.lineTo(X1, jy); }
+      c.strokeStyle = MAZE.joint; c.lineWidth = widths[MINOR]; c.stroke();
+      c.beginPath();
+      for (let h2 = 0; h2 <= 2 * W; h2++) {   /* half cells from the left edge; the axis is at h2 = W */
+        const len = h2 === W ? 30 : h2 % 2 ? 6 : colKind(h2 / 2) === MAJOR ? 20 : 11;
+        const tx = snap(fx + h2 * D / 2, widths[MINOR]);
+        c.moveTo(tx, top); c.lineTo(tx, top + len * unit);
+      }
+      c.strokeStyle = MAZE.tick; c.lineWidth = widths[MINOR]; c.stroke();
+      c.fillStyle = MAZE.edge; c.fillRect(X0, ft, w, bottom - ft);
+      c.fillStyle = MAZE.seam; c.fillRect(X1 - w, ft, w, bottom - ft);
+
+      /* the maze's top, in css px. outer: the slab, its outside corners rounded. floor: every open cell, its corners
+         rounded where two walls meet it, and a fillet rounding each wall corner that juts into open floor (three open
+         cells round it). walls: the slab less the floor; around: everything but the floor (both even-odd) */
+      const outer = new Path2D(), floor = new Path2D(), rad = cs * 0.2;
+      rrAdd(outer, 0, 0, W * cs, H * cs, R0);
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
         if (!op(x, y)) continue;
         const u = !op(x, y - 1), r = !op(x + 1, y), d = !op(x, y + 1), l = !op(x - 1, y);
-        c.fillStyle = COL.path;
-        rr(c, x * cs, y * cs, cs, cs, [u && l ? rad : 0, u && r ? rad : 0, d && r ? rad : 0, d && l ? rad : 0]); c.fill();
+        rrAdd(floor, x * cs, y * cs, cs, cs, [u && l ? rad : 0, u && r ? rad : 0, d && r ? rad : 0, d && l ? rad : 0]);
       }
-      /* round the walls' outside corners: a floor-coloured fillet where three floor cells meet a wall corner */
-      c.fillStyle = COL.path;
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
         if (op(x, y)) continue;
         for (const q of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
           if (op(x + q[0], y) && op(x, y + q[1]) && op(x + q[0], y + q[1])) {
             const px = x * cs + (q[0] > 0 ? cs : 0), py = y * cs + (q[1] > 0 ? cs : 0), r2 = rad * 0.9;
-            c.beginPath(); c.moveTo(px, py); c.lineTo(px - q[0] * r2, py);
-            c.arc(px - q[0] * r2, py - q[1] * r2, r2, q[1] > 0 ? Math.PI / 2 : -Math.PI / 2, q[0] > 0 ? 0 : Math.PI, (q[0] > 0) === (q[1] > 0));
-            c.closePath(); c.fill();
+            floor.moveTo(px, py); floor.lineTo(px - q[0] * r2, py);
+            floor.arc(px - q[0] * r2, py - q[1] * r2, r2, q[1] > 0 ? Math.PI / 2 : -Math.PI / 2, q[0] > 0 ? 0 : Math.PI, (q[0] > 0) === (q[1] > 0));
+            floor.closePath();
           }
         }
       }
-      /* floor dots: one per cell, so cells can be counted */
-      c.fillStyle = COL.dot;
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (op(x, y)) { c.beginPath(); c.arc((x + 0.5) * cs, (y + 0.5) * cs, cs * 0.045, 0, TAU); c.fill(); }
+      const walls = new Path2D(outer), around = new Path2D();
+      walls.addPath(floor); around.rect(-2 * cs, -2 * cs, (W + 4) * cs, (H + 4) * cs); around.addPath(floor);
+      /* raised wall blocks, then the floor: both top faces, each a subtle gradient from the back (top) to the front */
+      css();
+      c.fillStyle = vGrad(c, 0, H * cs, MAZE.block); c.fill(outer);
+      c.fillStyle = vGrad(c, 0, H * cs, MAZE.floor); c.fill(floor);
+      /* the grid, across walls and floor alike (one material), on whole device pixels: a minor line on every cell edge,
+         so cells can be counted, a major every GRID cells */
+      c.save(); c.clip(outer); dev();
+      for (const kind of [MINOR, MAJOR]) {
+        c.beginPath();
+        for (let e = 1; e < W; e++) if (colKind(e) === kind) { const x = snap(fx + e * D, widths[kind]); c.moveTo(x, fy); c.lineTo(x, fy + mh); }
+        for (let j = 1; j < H; j++) if (rowKind(j) === kind) { const y = snap(fy + j * D, widths[kind]); c.moveTo(fx, y); c.lineTo(fx + mw, y); }
+        strokeKind(c, kind, widths);
+      }
+      c.restore();
+      /* depth from the one light at the top left. Each of these is the shadow of a shape filled off the canvas, so
+         only its shadow lands, offset back and blurred, inside the clip: one shape and one blur, so where two edges
+         meet at a corner they blend rather than doubling up */
+      const BIG = cv2.width + cv2.height + 64;
+      const cast = function (shape, rule, dx, dy, blur, col) {
+        c.shadowColor = col; c.shadowBlur = blur; c.shadowOffsetX = dx + BIG; c.shadowOffsetY = dy;
+        c.setTransform(dpr, 0, 0, dpr, fx - BIG, fy); c.fillStyle = "#000"; c.fill(shape, rule);
+      };
+      /* the sunken floor: the walls' short soft shadow along its top and left edges (at most ~.19 of a cell, clear of
+         the trail and what stands on the floor), and a thin lit lip where a wall rises at its bottom or right edge */
+      c.save(); css(); c.clip(floor);
+      cast(around, "evenodd", D * 0.05, D * 0.05, D * 0.14, MAZE.shade);
+      const p1 = Math.max(1, Math.round(dpr));
+      cast(around, "evenodd", -p1, -p1, 0, MAZE.lip);
+      c.restore();
+      /* the raised walls, along edges that meet floor: a lit bevel where the edge faces up or left, a darker one where
+         it faces down or right. Edges between two wall cells get none, so connected walls read as one mass */
+      c.save(); css(); c.clip(walls, "evenodd");
+      const B = D * 0.07;
+      cast(floor, "nonzero", B, B, B * 0.8, MAZE.lit);
+      cast(floor, "nonzero", -B, -B, B * 0.8, MAZE.dark);
+      c.restore();
+      /* the block's outside edges, lit, like the stage's front edge and ledges */
+      c.save(); css(); c.clip(outer); c.lineWidth = 2 * w / dpr; c.strokeStyle = MAZE.edge; c.stroke(outer); c.restore();
       /* static obstacle art */
+      css();
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) drawStatic(c, L, vs, x, y, cs, op);
       V.cache = cv2; V.cacheKey = k;
     }
@@ -1098,27 +1249,16 @@ const RENDER = (function () {
 
     /* ---------- the stickman, drawn ----------
        In its own frame: x along its facing (hx mirrors it, and squeezes it edge-on while it turns round), y up from the
-       wall it stands on, in units of ANIM.size cells. Over a black wall the black silhouette gets a light edge: the
-       same shapes drawn once more underneath, a little wider, in ANIM.rim.col, clipped to the walls near it */
-    function wallClip(c, x, y) {
-      const L = V.L, cs = V.cs, ix = Math.floor((x - V.ox) / cs), iy = Math.floor((y - V.oy) / cs);
-      let any = false;
-      for (let yy = iy - 2; yy <= iy + 2; yy++) for (let xx = ix - 2; xx <= ix + 2; xx++) {
-        if (xx < 0 || yy < 0 || xx >= L.W || yy >= L.H || !R.solid(L, V.vs, yy * L.W + xx)) continue;
-        if (!any) { c.save(); c.beginPath(); any = true; }
-        c.rect(V.ox + xx * cs, V.oy + yy * cs, cs, cs);
-      }
-      if (any) c.clip();
-      return any;
-    }
-    /* shkr's drawPose without the scarf. e: extra stroke width (the rim pass), col: colour, S: css px per unit */
-    function body(c, e, col, S) {
+       wall it stands on, in units of ANIM.size cells. Drawn once, solid black, over floor and walls alike: the grey
+       Practice Ground walls (see MAZE) need no light edge round it */
+    /* shkr's drawPose without the scarf. S: css px per unit */
+    function body(c, S) {
       const p = A.D, st = p[STR], m = p[BALL];
       c.scale((1 + A.sq * 0.2 - st * 0.5) * A.wx, (1 - A.sq * 0.26 + st) * A.wy);
       const hx = p[HIP], hy = p[HIP + 1], nx = p[NECK], ny = p[NECK + 1], mx = (hx + nx) / 2, my = (hy + ny) / 2;
       c.save();
       if (p[ROT]) { c.translate(mx, my); c.rotate(p[ROT]); c.translate(-mx, -my); }
-      c.lineCap = "round"; c.lineJoin = "round"; c.strokeStyle = c.fillStyle = col;
+      c.lineCap = "round"; c.lineJoin = "round"; c.strokeStyle = c.fillStyle = COL.ink;
       if (m < 0.97) {
         /* solid black silhouette: far arm, far leg, near leg, near arm in one path, a thicker torso, the head (with
            its 1px light rim) */
@@ -1126,13 +1266,13 @@ const RENDER = (function () {
         c.beginPath();
         ik(c, shx, shy, p[H2], p[H2 + 1], 0.3, 0.3, p[ED]); ik(c, hx, hy, p[F2], p[F2 + 1], 0.44, 0.44, p[KD]);
         ik(c, hx, hy, p[F1], p[F1 + 1], 0.44, 0.44, p[KD]); ik(c, shx, shy, p[H1], p[H1 + 1], 0.3, 0.3, p[ED]);
-        c.lineWidth = 0.132 + e; c.stroke();
-        c.beginPath(); c.moveTo(hx, hy); c.lineTo(nx, ny); c.lineWidth = 0.172 + e; c.stroke();
-        c.beginPath(); c.arc(p[HEAD], p[HEAD + 1], 0.22 + e / 2, 0, TAU); c.fill();
-        if (!e) { c.globalAlpha = 1 - m; c.lineWidth = 1 / S; c.strokeStyle = RIM; c.stroke(); c.globalAlpha = 1; }
+        c.lineWidth = 0.132; c.stroke();
+        c.beginPath(); c.moveTo(hx, hy); c.lineTo(nx, ny); c.lineWidth = 0.172; c.stroke();
+        c.beginPath(); c.arc(p[HEAD], p[HEAD + 1], 0.22, 0, TAU); c.fill();
+        c.globalAlpha = 1 - m; c.lineWidth = 1 / S; c.strokeStyle = RIM; c.stroke(); c.globalAlpha = 1;
       }
       c.restore();
-      if (m > 0.03) ballShape(c, mx, my, ANIM.ball.r * smooth((m - 0.15) / 0.7) + e / 2, m, p[ROT], A.key === K_DIVE ? Math.PI / 2 : -9, S, e ? col : null);
+      if (m > 0.03) ballShape(c, mx, my, ANIM.ball.r * smooth((m - 0.15) / 0.7), m, p[ROT], A.key === K_DIVE ? Math.PI / 2 : -9, S);
     }
     function drawFig(c) {
       const f = V.fig;
@@ -1142,8 +1282,7 @@ const RENDER = (function () {
       const tb = A.ac - A.bumpT;
       if (tb < ANIM.bump.t) { const e = bumpEnv(tb / ANIM.bump.t) * ANIM.bump.shift * cs; x += DX[A.bd] * e; y += DY[A.bd] * e; }
       const a = -uy * hx * S, b = ux * hx * S, cc = ux * S, d = uy * S;
-      if (!f.clip && wallClip(c, x, y)) { c.transform(a, b, cc, d, x, y); body(c, ANIM.rim.px * 2 / S, ANIM.rim.col, S); c.restore(); }
-      c.save(); c.transform(a, b, cc, d, x, y); body(c, 0, COL.ink, S); c.restore();
+      c.save(); c.transform(a, b, cc, d, x, y); body(c, S); c.restore();
     }
 
     /* ---------- one frame ---------- */
@@ -1152,14 +1291,14 @@ const RENDER = (function () {
       if (!V.L) return;
       step(dt); animate(dt);
       const c = ctx, dpr = V.dpr;
+      buildRoom(); buildCache();
+      /* the room fills the whole canvas, unshaken; then the block (its front face and the maze's top), shaken */
+      c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(V.room, 0, 0);
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
-      c.clearRect(0, 0, V.w, V.h);
       let sx = 0, sy = 0;
       if (V.shake > 0) { sx = (Math.random() - 0.5) * V.shake * V.cs * 0.3; sy = (Math.random() - 0.5) * V.shake * V.cs * 0.3; V.shake = Math.max(0, V.shake - dt * 2.4); }
       c.translate(sx, sy);
-      buildCache();
-      if (V.ground) { c.fillStyle = COL.wall; c.fillRect(-20, V.oy, V.w + 40, V.h - V.oy + 20); }
-      c.drawImage(V.cache, 0, 0, V.cache.width, V.cache.height, V.ox, V.oy, V.cache.width / dpr, V.cache.height / dpr);
+      c.drawImage(V.cache, V.cacheX, V.cacheY, V.cache.width / dpr, V.cache.height / dpr);
       drawDynamic(c, time);
       /* the stickman; while diving it is only seen over open floor */
       const f = V.fig;

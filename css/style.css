@@ -24,7 +24,8 @@
 }
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;overflow:hidden;overscroll-behavior:none}
-body{background:var(--paper);color:var(--ink);font-family:var(--disp);font-weight:500;
+/* behind the canvas: the maze room's back wall (Practice Ground's, see MAZE in js/render.js), so no flat strip shows */
+body{background:linear-gradient(#F4F6F8,#E2E6EB) fixed;color:var(--ink);font-family:var(--disp);font-weight:500;
   touch-action:none;-webkit-user-select:none;user-select:none;-webkit-font-smoothing:antialiased}
 button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;touch-action:manipulation}
 :focus-visible{outline:2px solid var(--ink);outline-offset:3px;border-radius:3px}
