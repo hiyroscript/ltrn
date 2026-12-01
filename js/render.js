@@ -197,8 +197,10 @@ const RENDER = (function () {
   const strokeKind = function (c, kind, widths) {
     c.strokeStyle = kind === AXIS ? MAZE.axis : kind === MAJOR ? MAZE.major : MAZE.minor; c.lineWidth = widths[kind]; c.stroke();
   };
+  /* a vertical gradient from y0 (stop 0) to y1 (stop 1), either way up (y1 may be above y0); a zero-length one would
+     paint nothing, so it is given a pixel */
   const vGrad = function (c, y0, y1, stops) {
-    const g = c.createLinearGradient(0, y0, 0, Math.max(y0 + 1, y1));
+    const g = c.createLinearGradient(0, y0, 0, Math.abs(y1 - y0) < 1 ? y0 + 1 : y1);
     for (const s of stops) g.addColorStop(s[0], s[1]);
     return g;
   };
@@ -819,9 +821,11 @@ const RENDER = (function () {
       c.closePath();
     }
     /* the room (see MAZE): Practice Ground's gridded wall all round the maze, in a layer of its own that is rebuilt only
-       when the canvas or the layout changes, and drawn unshaken (the block shakes, the room doesn't). The same above
-       the maze and below it: lightest at the canvas's top and bottom edges, a little darker beside the maze, with a
-       restrained contact shadow and a seam's line along the maze's top and bottom edges. Its grid is the maze's at
+       when the canvas or the layout changes, and drawn unshaken (the block shakes, the room doesn't). Exactly the
+       same above the maze and below it: a little darker beside the maze, lightening outwards over the same distance
+       on both sides (as far as the farther canvas edge, so that edge is at the lightest and every point is the
+       shade of the point as far away on the other side), with a restrained contact shadow and a seam's line along
+       the maze's top and bottom edges. Its grid is the maze's at
        FAR_NEAR the size, as it is farther away, its axis on the maze's centre and its rows counted from the maze's top */
     function buildRoom() {
       const L = V.L, cs = V.cs, dpr = V.dpr, pw = cv.width, ph = cv.height;
@@ -831,19 +835,28 @@ const RENDER = (function () {
       cv2.width = pw; cv2.height = ph;
       const c = cv2.getContext("2d"), widths = lineWidths(cs * dpr / PG_CELL);
       const seam = Math.round(V.oy * dpr), base = Math.round((V.oy + L.H * cs) * dpr), step = cs * FAR_NEAR * dpr, ax = (V.ox + L.W * cs / 2) * dpr;
-      c.fillStyle = vGrad(c, 0, seam, MAZE.wall); c.fillRect(0, 0, pw, seam);
+      const fade = Math.max(1, seam, ph - base);   /* the distance over which the room lightens, on both sides */
+      c.fillStyle = vGrad(c, seam - fade, seam, MAZE.wall); c.fillRect(0, 0, pw, seam);
       c.fillStyle = MAZE.wall[1][1]; c.fillRect(0, seam, pw, base - seam);
-      if (base < ph) { c.fillStyle = vGrad(c, ph, base, MAZE.wall); c.fillRect(0, base, pw, ph - base); }
+      if (base < ph) { c.fillStyle = vGrad(c, base + fade, base, MAZE.wall); c.fillRect(0, base, pw, ph - base); }
       for (const kind of KINDS) {
         c.beginPath();
         for (let i = Math.ceil(-ax / step); ax + i * step < pw; i++) {
           if (kindOf(Math.abs(i), i === 0) !== kind) continue;
           const x = snap(ax + i * step, widths[kind]); c.moveTo(x, 0); c.lineTo(x, ph);
         }
-        /* rows up from the seam, and on down below it */
-        if (kind !== AXIS) for (let j = Math.floor((seam - ph) / step); seam - j * step > 0; j++) {
-          if (j === 0 || kindOf(Math.abs(j)) !== kind) continue;
-          const y = snap(seam - j * step, widths[kind]); c.moveTo(0, y); c.lineTo(pw, y);
+        /* rows counted out from the maze on both sides, up from its top edge and down from its bottom edge, so a
+           major line falls as far below the maze as above it whatever the maze's height; and beside it, counted from
+           the nearer of the two (the edges themselves are the seams, drawn below) */
+        if (kind !== AXIS) {
+          for (let j = 1; seam - j * step > 0 || base + j * step < ph; j++) {
+            if (kindOf(j) !== kind) continue;
+            for (const yy of [seam - j * step, base + j * step]) if (yy > 0 && yy < ph) { const y = snap(yy, widths[kind]); c.moveTo(0, y); c.lineTo(pw, y); }
+          }
+          for (let j = 1; seam + j * step < base - step / 2; j++) {
+            if (kindOf(Math.min(j, Math.round((base - seam) / step) - j)) !== kind) continue;
+            const y = snap(seam + j * step, widths[kind]); c.moveTo(0, y); c.lineTo(pw, y);
+          }
         }
         strokeKind(c, kind, widths);
       }
