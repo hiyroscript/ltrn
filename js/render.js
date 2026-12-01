@@ -10,7 +10,7 @@ const RENDER = (function () {
   "use strict";
   const R = RULES, T = R.T, DX = R.DX, DY = R.DY;
   const COL = {
-    page: "#EDEFF2", path: "#C6CDD7", wall: "#0A0A10", trail: "#FFFFFF", ink: "#0A0A10",
+    page: "#EDEFF2", path: "#C6CDD7", wall: "#0A0A10", trail: "#E4EEFB", ink: "#0A0A10",
     laser: "#FF2952", spike: "#FF9F1A", ward: "#6A4DFF", goo: "#1FE05C", crumble: "#B5F51B", key: "#FFC400", pulse: "#FF3DB5",
     eye: "#1FA8FF", ow: "#19E3E3", red: "#EE3DFF", blue: "#19E8A6", portal: "#A64DFF", null: "#7A8290", magnet: "#3D6BFF",
     gem: "#FFEE1A", saw: "#FF5B2E", chest: "#FFC400"
@@ -1082,7 +1082,15 @@ const RENDER = (function () {
       /* what stands on the tops: the magnets' horseshoes, goo splashed over the edges round it */
       c.setTransform(dpr, 0, 0, dpr, fx - V.ox * dpr, fy - V.oy * dpr);
       staticTops(c, walls, op);
-      V.cache = cv2; V.cacheKey = k;
+      /* the second static layer, drawn over the trail's paint (see staticUp): a canvas the same size and on the same
+         whole device pixels, seen through the floor's footprint */
+      const cu = V.cacheUp || document.createElement("canvas");
+      if (cu.width !== cv2.width || cu.height !== cv2.height) { cu.width = cv2.width; cu.height = cv2.height; }
+      const u = cu.getContext("2d");
+      u.setTransform(1, 0, 0, 1, 0, 0); u.clearRect(0, 0, cu.width, cu.height);
+      u.save(); u.setTransform(dpr, 0, 0, dpr, fx, fy); u.clip(floor);
+      u.setTransform(dpr, 0, 0, dpr, fx - V.ox * dpr, fy - V.oy * dpr); staticUp(u); u.restore();
+      V.cache = cv2; V.cacheUp = cu; V.cacheKey = k;
     }
     /* ---------- the obstacles ----------
        Every obstacle lives in the walls' world, drawn with the chest's craft (the shared helpers above): every point
@@ -1097,16 +1105,18 @@ const RENDER = (function () {
          - floor obstacles stand on the floor of their cell, or hover over it with a shadow under them. The floor is
            pushed well down behind the wall in front of it (up to most of a cell in a corridor), so whatever must be
            read stands proud of it, like the chest, or hovers about the stickman's depth (STAND).
-       What goes under the trail and what over it, back to front:
-         1. the static layer (buildCache): the blocks, the spikes, and everything at or below the stickman's depth on
-            the floor: goo, the null field, the saw's track, the switch's plinth, the portals' rims, an open gate's
-            slots, rubble, an open switch block's frame. The trail is painted over these, as over the floor;
-         2. live parts below the trail (drawUnder): the portals' vortices, the switch's button, goo's shine and
-            bubbles, the null field's shimmer, the magnets' field. A cell once painted is spent (entering it again
-            ends the run), so the trail covering these is right;
-         3. the trail;
-         4. the sentries' sight, over the trail, so a painted cell in sight still reads as in sight;
-         5. what stands at or above the stickman's depth (drawOver): laser emitters and beams, the key, the shards, the
+       What goes under the trail and what over it, back to front. The trail is paint on the floor, so only what lies
+       flat on the floor goes under it:
+         1. the static layer (buildCache, V.cache): the walls and the blocks, and under the paint the null field's
+            plate and a collapsed block's dust;
+         2. the trail, on the floor;
+         3. the static layer over it (V.cacheUp, staticUp): what is cut into the floor or stands on it: the saw's
+            track, an open gate's slots, an open switch block's frame, goo, the switch's plinth, the portals' rims,
+            the null field's sheet, rubble, the spikes, and their shadows;
+         4. their live parts (drawUnder): the portals' vortices, the switch's button, goo's shine and bubbles, the null
+            field's shimmer, the magnets' field;
+         5. the sentries' sight, so a painted cell in sight still reads as in sight;
+         6. what stands at or above the stickman's depth (drawOver): laser emitters and beams, the key, the shards, the
             saw, the chest, and on the blocks' tops the sentries' eyes, the wards' glow and the one-way walls' arrows.
        Then the stickman and the effects already drawn over it. Static art is drawn once: into buildCache, or into a
        small canvas per cell (cached), so a frame only draws what moves. */
@@ -1435,14 +1445,23 @@ const RENDER = (function () {
         if (p[9] < 0 || L.kind[p[9]] !== T.GOO || !shows(p)) continue;
         const q = quad(p); c.save(); poly(c, q); c.clip(); gooCoat(c, q, p[9] * 4 + (p[4] + 2) * 2 + p[5]); c.restore();
       }
-      /* what lies flat on the floor (seen only where the floor is): the track, plates, slots, pads, dust, shadows */
+      /* what lies flat on the floor under the trail's paint (seen only where the floor is): the null field's plate,
+         a collapsed block's dust */
+      c.save(); clipDeep(c);
+      for (let i = 0; i < L.N; i++) floorFlat(c, i, false);
+      c.restore();
+    }
+    /* the static layer over the trail (buildCache's second canvas, see V.frame): what is cut into the floor or stands
+       on it, so the trail's paint, on the floor, goes under it. First what lies on the floor (the saw's track, an open
+       gate's slots, an open switch block's frame, the shadows of what stands there), then what stands on it, back to
+       front, then the spikes, deepest first */
+    function staticUp(c) {
+      const L = V.L;
       c.save(); clipDeep(c);
       trackSlots(c);
-      for (let i = 0; i < L.N; i++) floorFlat(c, i);
+      for (let i = 0; i < L.N; i++) floorFlat(c, i, true);
       c.restore();
-      /* what stands on the floor, back to front */
       for (let i = 0; i < L.N; i++) floorRaised(c, i);
-      /* the spikes, deepest first */
       spikes(c);
     }
     /* goo up a face q: a coat rising from its foot with a wobbly top, and drips running down from the top edge */
@@ -1484,8 +1503,11 @@ const RENDER = (function () {
       c.restore();
     }
     /* flat on the floor of cell i (inside clipDeep) */
-    function floorFlat(c, i) {
+    /* under the trail's paint (up false): the null field's plate and a collapsed block's dust; over it (up true): the
+       rest */
+    function floorFlat(c, i, up) {
       const L = V.L, vs = V.vs, k = L.kind[i], cs = V.cs, x = cx(i), y = cy(i), X = x - cs / 2, Y = y - cs / 2;
+      if (k === T.NULL ? up : k !== T.CRUMBLE && !up) return;   /* (a collapsed block splits its own, below) */
       if (k === T.NULL) {
         /* a recessed plate: a dark well, the plate a little down in it, grey hazard stripes, its lip lit bottom right */
         c.save(); atDepth(c, 1);
@@ -1525,12 +1547,12 @@ const RENDER = (function () {
         c.strokeStyle = k === T.RED ? COL.red : COL.blue; c.lineWidth = Math.max(1, cs * 0.035); rr(c, X + p, Y + p, w, w, cs * 0.06); c.stroke();
         c.restore();
       } else if (k === T.CRUMBLE && !R.solid(L, vs, i)) {
-        /* collapsed: a dusty patch, and the rubble's shadows */
+        /* collapsed: a dusty patch (under the paint), and the rubble's shadows (over it) */
+        if (up) { for (const b of rubble(i)) castShadow(c, b, 1, [[0.015, 0.03, "rgba(40,50,20,.4)"]]); return; }
         c.save(); atDepth(c, 1);
         const g = c.createRadialGradient(x, y, 0, x, y, cs * 0.46);
         g.addColorStop(0, "rgba(" + CRUMBLE_LOOK.dust + ",.5)"); g.addColorStop(0.6, "rgba(" + CRUMBLE_LOOK.dust + ",.22)"); g.addColorStop(1, "rgba(" + CRUMBLE_LOOK.dust + ",0)");
         c.fillStyle = g; c.fillRect(X, Y, cs, cs); c.restore();
-        for (const b of rubble(i)) castShadow(c, b, 1, [[0.015, 0.03, "rgba(40,50,20,.4)"]]);
       } else if (k === T.PORTAL) {
         const r = OB.portal.ro * cs; castShadow(c, { x0: x - r, y0: y - r, x1: x + r, y1: y + r, r: r }, 1, FOOT_SHADOW);
       } else if (k === T.SWITCH) {
@@ -2114,16 +2136,13 @@ const RENDER = (function () {
     }
     function drawDynamic(c, t) {
       const L = V.L, vs = V.vs, cs = V.cs, ox = V.ox, oy = V.oy;
-      drawUnder(c, t);
-      /* the trail: every painted cell (and the joins between neighbours) in one path, filled once. It lies where the
-         stickman runs, at its depth halfway down the walls (STAND, see drawFig), so it is seen through the floor's
-         footprint only, never over a wall's top */
-      c.save();
-      if (V.floorPath) { c.translate(ox, oy); c.clip(V.floorPath); c.translate(-ox, -oy); }
-      const ms = depthScale(V, STAND); c.translate(V.vpx, V.vpy); c.scale(ms, ms); c.translate(-V.vpx, -V.vpy);
+      /* the trail: paint on the floor of every painted cell (and the joins between neighbours) in one path, filled
+         once. It lies on the floor, down where the walls' faces end, so it is seen only where the floor is (the walls'
+         tops and faces in front hide it as they hide the floor), under everything standing there (V.cacheUp, then
+         the live parts). Its colour (COL.trail) is a pale blue-white, so the white stickman stands out on it */
+      c.save(); clipDeep(c); atDepth(c, 1);
       c.fillStyle = COL.trail;
-      c.shadowColor = "rgba(10,10,16,.16)"; c.shadowBlur = cs * 0.12;
-      const inset = cs * 0.1;
+      const inset = cs * 0.08;
       c.beginPath();
       let anyTrail = false;
       for (const i of L.cells) {
@@ -2144,6 +2163,9 @@ const RENDER = (function () {
       }
       if (anyTrail) c.fill("nonzero");
       c.restore();
+      /* what is cut into the floor or stands on it, over the paint (see staticUp), then the live parts */
+      if (V.cacheUp) c.drawImage(V.cacheUp, V.cacheX, V.cacheY, V.cacheUp.width / V.dpr, V.cacheUp.height / V.dpr);
+      drawUnder(c, t);
       drawSight(c, t);
       drawOver(c, t);
     }
