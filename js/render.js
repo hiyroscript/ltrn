@@ -23,8 +23,8 @@ const RENDER = (function () {
      little above and in front and lit from the top left: wall cells are tall blocks of the material, floor cells lie a
      wall's height below their tops. Canvas 2D only, no 3D: depth comes from perspective, gradients, bevels and soft
      shadows drawn inside each cell's own rectangle, and from the room drawn outside the maze. Cells never move.
-     COL above stays as it was for everything drawn on top (obstacles, the trail, the stickman); the chest has its own
-     look (CHEST, below). */
+     COL above stays as it was for the trail, the stickman and the effects, and as each obstacle's identity colour; the
+     chest and the obstacles have their own looks built round it (CHEST, and the obstacles' looks, below). */
   const MAZE = {
     wall: [[0, "#f4f6f8"], [1, "#e2e6eb"]],     /* the room's wall, from the canvas's edge (top or bottom) -> the maze */
     occlusion: [[0, "rgba(46,56,70,0)"], [1, "rgba(46,56,70,.07)"]],   /* contact shadow on the wall along the block */
@@ -73,6 +73,111 @@ const RENDER = (function () {
   const CHEST_BOX = { w: .62, d: .47, lip: .028, r: .07, bands: [.25, .75], band: .12, top: .47, rim: .6, open: 1.92, openT: .38 };
   /* where the coins lie on the heap (shares across and back to front), drawn in this order */
   const CHEST_COINS = [[.16, .3], [.4, .22], [.64, .3], [.86, .26], [.28, .5], [.52, .46], [.76, .54], [.12, .72], [.4, .74], [.64, .76], [.88, .78]];
+  /* ---------------- the obstacles' looks ----------------
+     Every obstacle is drawn in the walls' world like the chest (see "the obstacles" in create). Each keeps its COL hue
+     as its identity, so the cards, particles and rings still match, with a richer palette built round it here. As in
+     MAZE and CHEST, faces are rgb at their top edge and at their foot, facing the front, facing left (towards the
+     light, lighter) and facing right (away from it, darker); top: a block's top face, from its lit top left corner to
+     its bottom right; facet: rgb [in shadow, facing the light] for small 3D facets toned by their normal (facetTone);
+     edge / seam: the lit bevel on top and left edges and the dark seam on bottom and right ones */
+  const STEEL = {    /* gunmetal: the laser emitters' housings, the switch's plinth, the saw's arbor */
+    front: [[118, 126, 138], [82, 90, 102]], lit: [[142, 150, 162], [100, 108, 120]], shaded: [[96, 104, 116], [64, 72, 84]],
+    top: [[0, "#C3CAD4"], [.55, "#959EAB"], [1, "#717A87"]], facet: [[52, 58, 68], [240, 244, 250]],
+    edge: "rgba(255,255,255,.75)", seam: "rgba(24,30,40,.5)", dark: "#262C35"
+  };
+  const SPIKE_LOOK = {   /* dark, orange-tinted steel, riveted, with bright steel spikes and a hazard stripe */
+    front: [[132, 80, 44], [92, 54, 28]], lit: [[156, 98, 56], [110, 68, 36]], shaded: [[108, 64, 34], [76, 44, 22]],
+    top: [[0, "#A36A40"], [1, "#6A4024"]], plate: [[0, "#B98050"], [1, "#7C4C2A"]],
+    spike: [[92, 44, 8], [255, 226, 178]], tip: "#FFF1DC",
+    stripe: COL.spike, stripeDark: "#2B1A0E", bolt: "#F7D2A6", boltShade: "rgba(40,18,4,.65)",
+    edge: "rgba(255,226,190,.6)", seam: "rgba(46,22,6,.6)"
+  };
+  const WARD_LOOK = {    /* violet carved stone, a rune circle cut into its top */
+    front: [[112, 92, 204], [76, 60, 158]], lit: [[134, 114, 226], [94, 76, 180]], shaded: [[92, 74, 176], [62, 48, 134]],
+    top: [[0, "#A08CF6"], [1, "#6046CE"]], groove: "rgba(28,14,86,.75)", grooveLit: "rgba(236,230,255,.8)",
+    rune: "214,204,255", glow: "160,130,255",
+    edge: "rgba(238,232,255,.6)", seam: "rgba(30,16,84,.55)"
+  };
+  const EYE_LOOK = {     /* blue armour round a socket, the eyeball in it */
+    front: [[52, 110, 170], [34, 78, 130]], lit: [[66, 130, 194], [44, 96, 150]], shaded: [[42, 92, 150], [26, 64, 110]],
+    top: [[0, "#5A9EDC"], [1, "#245C98"]], plate: [[0, "#6AAAE4"], [1, "#2D68A6"]],
+    socket: [[0, "#081320"], [1, "#1E4470"]], lid: [[0, "#4F92D2"], [1, "#2A63A0"]], lash: "rgba(6,20,40,.8)",
+    sclera: [[0, "#FFFFFF"], [.6, "#E8F0F8"], [1, "#AFC4DA"]], iris: COL.eye, irisDark: "#0A4F92", pupil: "#06111E",
+    scan: "31,168,255", edge: "rgba(214,238,255,.6)", seam: "rgba(8,30,60,.55)"
+  };
+  const OW_LOOK = {      /* dark slate trimmed in cyan, chevrons of light inlaid in it */
+    front: [[72, 98, 112], [48, 68, 80]], lit: [[88, 118, 132], [60, 84, 98]], shaded: [[60, 84, 98], [40, 58, 70]],
+    top: [[0, "#668898"], [1, "#30495A"]], trim: COL.ow, glow: "25,227,227", inlay: "rgba(6,34,40,.8)",
+    edge: "rgba(200,255,255,.55)", seam: "rgba(8,28,36,.6)"
+  };
+  const MAGNET_LOOK = {  /* blue steel, a horseshoe magnet mounted on top */
+    front: [[62, 98, 214], [40, 66, 162]], lit: [[80, 118, 234], [54, 84, 186]], shaded: [[48, 80, 188], [30, 52, 140]],
+    top: [[0, "#7296F6"], [1, "#3356CA"]], rib: "rgba(14,26,90,.4)", ribLit: "rgba(214,226,255,.5)",
+    shoe: [[0, "#FFFFFF"], [.5, "#DCE2EC"], [1, "#9AA6B8"]], shoeSide: "#6E7A8E", pole: [[0, "#FF8098"], [1, "#C8102E"]], poleSide: "#8A0A1E",
+    field: "61,107,255", edge: "rgba(220,230,255,.6)", seam: "rgba(14,24,80,.55)"
+  };
+  const CRUMBLE_LOOK = { /* lime-tinted stone, split into chunks by cracks */
+    front: [[152, 180, 76], [114, 140, 50]], lit: [[172, 200, 92], [130, 158, 62]], shaded: [[128, 154, 60], [94, 118, 38]],
+    top: [[0, "#D2EE7C"], [1, "#94B83A"]], crack: "rgba(40,56,8,.85)", crackLit: "rgba(246,255,206,.75)",
+    dust: "170,186,110", edge: "rgba(246,255,214,.6)", seam: "rgba(42,58,10,.55)"
+  };
+  const GATE_LOOK = {    /* dark iron round heavy gold bars (the gold is the chest's: CHEST.gold, goldFace) */
+    front: [[64, 54, 40], [38, 32, 22]], lit: [[78, 66, 48], [46, 40, 28]], shaded: [[52, 44, 32], [30, 26, 18]],
+    top: [[0, "#55493A"], [1, "#2C251A"]], well: [[0, "#0E0A04"], [1, "#2E2412"]],
+    edge: "rgba(255,240,200,.45)", seam: "rgba(20,14,4,.6)"
+  };
+  /* the switch blocks while solid: glassy energy, a bright rim and a core of light; rgb for the light */
+  const RED_LOOK = {
+    front: [[228, 116, 246], [178, 54, 206]], lit: [[242, 146, 252], [198, 78, 224]], shaded: [[202, 88, 228], [150, 38, 180]],
+    top: [[0, "#F8B4FF"], [.5, "#E870FF"], [1, "#C030E2"]], core: "255,214,255", glow: "238,61,255", rim: "rgba(255,240,255,.95)",
+    edge: "rgba(255,240,255,.8)", seam: "rgba(90,10,110,.5)"
+  };
+  const BLUE_LOOK = {
+    front: [[84, 222, 182], [28, 170, 130]], lit: [[118, 236, 200], [44, 190, 148]], shaded: [[56, 200, 160], [18, 146, 110]],
+    top: [[0, "#A8FADF"], [.5, "#4CEBB9"], [1, "#10BC88"]], core: "214,255,242", glow: "25,232,166", rim: "rgba(236,255,250,.95)",
+    edge: "rgba(236,255,250,.8)", seam: "rgba(6,80,60,.5)"
+  };
+  const GOO_LOOK = {     /* glossy green slime */
+    top: [[0, "#8CFFB0"], [.45, COL.goo], [1, "#0C9A38"]], side: "#08782A", rim: "rgba(4,64,22,.65)", coat: [[0, "rgba(31,224,92,.92)"], [1, "#12A844"]],
+    spec: "rgba(255,255,255,.85)", bubble: "rgba(214,255,226,.9)"
+  };
+  const PORTAL_LOOK = {  /* a violet-steel ring set in the floor round a falling vortex */
+    front: [[132, 112, 168], [90, 72, 124]], lit: [[156, 136, 192], [108, 88, 144]], shaded: [[108, 90, 146], [72, 56, 104]],
+    top: [[0, "#D6C8F2"], [.5, "#A28CCE"], [1, "#6E5898"]], vortex: [[0, "#1A0434"], [.55, "#5A1CA8"], [.85, COL.portal], [1, "#E2C8FF"]],
+    swirl: "214,170,255", edge: "rgba(250,244,255,.75)", seam: "rgba(40,20,70,.55)"
+  };
+  const NULL_LOOK = {    /* a damping field: a recessed hazard-striped plate and a faint sheet of field over it */
+    plate: "#9AA1AB", stripe: "#5D6571", hatch: "rgba(93,101,113,.55)", sheet: "rgba(70,78,90,.85)", well: "rgba(36,42,52,.55)", field: "122,130,144",
+    edge: "rgba(255,255,255,.7)", seam: "rgba(36,42,52,.5)"
+  };
+  /* each special block's material, by its kind (see matOf) */
+  const LOOK = {};
+  LOOK[T.SPIKE] = SPIKE_LOOK; LOOK[T.WARD] = WARD_LOOK; LOOK[T.EYE] = EYE_LOOK; LOOK[T.OW] = OW_LOOK; LOOK[T.MAGNET] = MAGNET_LOOK;
+  LOOK[T.CRUMBLE] = CRUMBLE_LOOK; LOOK[T.GATE] = GATE_LOOK; LOOK[T.RED] = RED_LOOK; LOOK[T.BLUE] = BLUE_LOOK;
+  /* the obstacles' shapes, in cells, and depths down the walls (0 their tops, 1 the floor; the stickman stands at
+     STAND). Whatever must be read in a corridor stands proud of the floor or hovers (see "the obstacles") */
+  const OB = {
+    housing: { top: .22, len: .5, thick: .2, beam: .4 },  /* a laser emitter's box against the wall: its top, length, depth into the cell; the
+                                                         beam's depth (a little above the stickman's, so it shows down a corridor) */
+    spike: { len: .21, rows: [.27, .72], half: .2 },    /* spikes: how far they jut, the depths of their two rows, a base's half height */
+    key: { z: .44, bob: .05, thick: .07, turn: .7 },    /* the key: its depth, bob, thickness (depth) and turning speed (rad/s) */
+    gem: { z: .4, bob: .035, rise: .22, w: .22, h: .3 },  /* a shard: depth, bob, its apexes above and below it, half width and height */
+    saw: { z: .47, thick: .07, r: .35, teeth: 12, spin: 9 },
+    portal: { z: .52, ro: .34, ri: .245 },               /* the portal's rim: its top, outer and inner radius */
+    swtch: { z: .58, r: .28, socket: .19, dome: .155, sink: .07, sinkT: .32 },  /* the switch's plinth, its button and how it sinks (s) */
+    goo: { z: .9 },                                     /* goo's top */
+    nul: { z: .5 },                                     /* the null field's sheet */
+    magnet: { lift: .2, r: .19, w: .13 },               /* the horseshoe: its height above the top, radius and thickness */
+    field: { z: .72 }                                   /* the magnet's field pulses, low over the floor */
+  };
+  /* a crumbling block's top split into chunks: polygons on the unit cell, meeting along its cracks */
+  const CRUMBLE_CHUNKS = [
+    [[0, 0], [.44, 0], [.52, .18], [.46, .42], [.3, .46], [0, .36]],
+    [[.44, 0], [1, 0], [1, .56], [.62, .6], [.46, .42], [.52, .18]],
+    [[0, .36], [.3, .46], [.22, .72], [.26, 1], [0, 1]],
+    [[.3, .46], [.46, .42], [.62, .6], [.56, .82], [.62, 1], [.26, 1], [.22, .72]],
+    [[.62, .6], [1, .56], [1, 1], [.62, 1], [.56, .82]]
+  ];
   const GRID = 5;          /* a major line every GRID cells */
   const FAR_NEAR = 0.5;    /* the back wall's cell over the maze's: Practice Ground's FAR / NEAR (.55 / 1.1), farther away */
   const WALL_H = 0.56;     /* the walls' height (cells) on the maze's middle row */
@@ -369,7 +474,7 @@ const RENDER = (function () {
     const V = {
       cv: cv, ctx: ctx, dpr: 1, w: 0, h: 0, L: null, vs: null, cs: 32, ox: 0, oy: 0, area: null,
       anim: null, fig: null, parts: [], rings: [], notes: [], noteT: 0.4, flash: 0, shake: 0, shakeOn: true, time: 0, dead: null, won: false,
-      paintT: {}, chestOpenT: -9, chestC: {}, cache: null, cacheKey: "", cacheX: 0, cacheY: 0, soft: null, room: null, vpx: 0, vpy: 0, deep: 1, floorPath: null, roomKey: "", sawShow: null, faint: !!opt.faint,
+      paintT: {}, chestOpenT: -9, sprites: {}, blob: null, swT: -9, cache: null, cacheKey: "", cacheX: 0, cacheY: 0, soft: null, room: null, vpx: 0, vpy: 0, deep: 1, floorPath: null, roomKey: "", sawShow: null, faint: !!opt.faint,
       maxCell: opt.maxCell || 64
     };
     /* the stickman's animation state (see ANIM): drawn pose P, target T, blend offset O and its spring velocity Vv, the
@@ -408,7 +513,7 @@ const RENDER = (function () {
     };
     V.setLevel = function (L, st) {
       V.L = L; V.vs = R.clone(st); V.anim = null; V.parts = []; V.rings = []; V.dead = null; V.won = false; V.flash = 0;
-      V.notes = []; V.noteT = 0.4; A.ear = null; V.chestOpenT = -9; V.chestC = {};
+      V.notes = []; V.noteT = 0.4; A.ear = null; V.chestOpenT = -9; V.sprites = {}; V.swT = -9;
       V.paintT = {}; V.cacheKey = ""; V.sawShow = null; V.layout();
       V.fig = poseAt(st.c, st.a, st.f); V.fig.pose = "idle";
       /* a fresh stickman: no blend, no pending reactions, the same idle actions every time */
@@ -612,7 +717,7 @@ const RENDER = (function () {
           case "crumble": (function (c) { at(function () { V.vs.crumb |= 1 << V.L.crIdx[c]; V.cacheKey = ""; burst(cx(c), cy(c), COL.crumble, 16, 1.2, true); kick(0.25); }); })(e.c); break;
           case "key": (function (c) { at(function () { V.vs.key = 1; V.cacheKey = ""; burst(cx(c), cy(c), COL.key, 16, 1); for (let g = 0; g < L.N; g++) if (L.kind[g] === T.GATE) burst(cx(g), cy(g), COL.key, 6, 0.7); }); })(e.c); break;
           case "gem": (function (c) { at(function () { V.vs.gems |= 1 << V.L.gemIdx[c]; burst(cx(c), cy(c), COL.gem, 14, 1); V.rings.push({ x: cx(c), y: cy(c), r: 0, col: COL.gem, life: 0.5, t: 0 }); }); })(e.c); break;
-          case "switch": (function (c, sw) { at(function () { V.vs.sw = sw; V.cacheKey = ""; V.rings.push({ x: cx(c), y: cy(c), r: 0, col: sw ? COL.blue : COL.red, life: 0.5, t: 0 }); kick(0.2); }); })(e.c, e.sw); break;
+          case "switch": (function (c, sw) { at(function () { V.vs.sw = sw; V.cacheKey = ""; V.swT = V.time; V.rings.push({ x: cx(c), y: cy(c), r: 0, col: sw ? COL.blue : COL.red, life: 0.5, t: 0 }); kick(0.2); }); })(e.c, e.sw); break;
           case "goo": (function (c) { at(function () { burst(cx(c), cy(c), COL.goo, 8, 0.6); }); })(e.c); break;
           case "seen": (function (eye) { at(function () { V.rings.push({ x: cx(eye), y: cy(eye), r: 0, col: COL.eye, life: 0.6, t: 0 }); }); })(e.eye); break;
           case "win": at(function () { V.won = true; V.vs.won = true; winFx(e.c); }); break;
@@ -851,12 +956,14 @@ const RENDER = (function () {
       /* the walls' faces: the floor's outline cut into short straight pieces (the rounded corners and fillets as a few
          each), each the top edge of one face, with its normal pointing out of the wall. A face shows if VP is on the
          floor's side of it, shaded by which way it faces (MAZE.front, .lit, .shaded) and darker at its foot */
-      const r2 = rad * 0.9, P = [];
-      const arc = function (ox, oy, r, a0, a1, sg) {
+      /* each piece also says which wall cell its face belongs to (8: its index, -1 off the grid) and the floor cell it
+         faces (9), so a special block's faces (see "the obstacles") are drawn in its own material */
+      const r2 = rad * 0.9, P = [], idx = function (x, y) { return x >= 0 && y >= 0 && x < W && y < H ? y * W + x : -1; };
+      const arc = function (ox, oy, r, a0, a1, sg, wallOf, fl) {
         while (a1 - a0 > Math.PI) a1 -= TAU; while (a0 - a1 > Math.PI) a1 += TAU;
         for (let i = 0; i < 3; i++) {
-          const t0 = a0 + (a1 - a0) * i / 3, t1 = a0 + (a1 - a0) * (i + 1) / 3, tm = (t0 + t1) / 2;
-          P.push([ox + r * Math.cos(t0), oy + r * Math.sin(t0), ox + r * Math.cos(t1), oy + r * Math.sin(t1), sg * Math.cos(tm), sg * Math.sin(tm), 0, 0]);
+          const t0 = a0 + (a1 - a0) * i / 3, t1 = a0 + (a1 - a0) * (i + 1) / 3, tm = (t0 + t1) / 2, nx = sg * Math.cos(tm), ny = sg * Math.sin(tm);
+          P.push([ox + r * Math.cos(t0), oy + r * Math.sin(t0), ox + r * Math.cos(t1), oy + r * Math.sin(t1), nx, ny, 0, 0, wallOf(nx, ny), fl]);
         }
       };
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -868,41 +975,47 @@ const RENDER = (function () {
             const ax = (x + 0.5 + (DX[d] + DX[da]) / 2) * cs, ay = (y + 0.5 + (DY[d] + DY[da]) / 2) * cs;
             const trim = function (e) { return !op(x + DX[e], y + DY[e]) ? rad : op(x + DX[d] + DX[e], y + DY[d] + DY[e]) ? r2 : 0; };
             const ta = trim(da), tb = trim(db);
-            P.push([ax + ux * ta, ay + uy * ta, ax + ux * (cs - tb), ay + uy * (cs - tb), -DX[d], -DY[d], ta ? 0 : 1, tb ? 0 : 1]);
+            P.push([ax + ux * ta, ay + uy * ta, ax + ux * (cs - tb), ay + uy * (cs - tb), -DX[d], -DY[d], ta ? 0 : 1, tb ? 0 : 1, idx(x + DX[d], y + DY[d]), y * W + x]);
           }
-          /* the floor's rounded corners, where walls meet it on two sides */
+          /* the floor's rounded corners, where walls meet it on two sides (each piece belongs to the wall it mostly faces) */
           for (const q of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
             if (op(x + q[0], y) || op(x, y + q[1])) continue;
             const px = x * cs + (q[0] > 0 ? cs : 0), py = y * cs + (q[1] > 0 ? cs : 0);
-            arc(px - q[0] * rad, py - q[1] * rad, rad, q[0] > 0 ? 0 : Math.PI, q[1] > 0 ? Math.PI / 2 : -Math.PI / 2, -1);
+            arc(px - q[0] * rad, py - q[1] * rad, rad, q[0] > 0 ? 0 : Math.PI, q[1] > 0 ? Math.PI / 2 : -Math.PI / 2, -1,
+              function (nx, ny) { return Math.abs(nx) > Math.abs(ny) ? idx(x + q[0], y) : idx(x, y + q[1]); }, y * W + x);
           }
         } else {
           /* the fillets rounding a wall's corner that juts into open floor */
           for (const q of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
             if (!(op(x + q[0], y) && op(x, y + q[1]) && op(x + q[0], y + q[1]))) continue;
             const px = x * cs + (q[0] > 0 ? cs : 0), py = y * cs + (q[1] > 0 ? cs : 0);
-            arc(px - q[0] * r2, py - q[1] * r2, r2, q[0] > 0 ? 0 : Math.PI, q[1] > 0 ? Math.PI / 2 : -Math.PI / 2, 1);
+            arc(px - q[0] * r2, py - q[1] * r2, r2, q[0] > 0 ? 0 : Math.PI, q[1] > 0 ? Math.PI / 2 : -Math.PI / 2, 1,
+              function () { return y * W + x; }, idx(x + q[0], y + q[1]));
           }
         }
       }
+      for (const p of P) p[10] = matOf(p[8]);
       const shows = function (p) { return (VPX - (p[0] + p[2]) / 2) * p[4] + (VPY - (p[1] + p[3]) / 2) * p[5] > 1e-6; };
-      /* the grid on the faces: a line down a face at every cell edge, from the top's grid down to the floor's */
+      /* the grid on the faces: a line down a face at every cell edge, from the top's grid down to the floor's (none
+         down a special block's own faces, which have their own surface) */
       const lines = [[], []], seen = {};
       for (const p of P) for (let k = 0; k < 2; k++) {
-        if (!p[6 + k] || !shows(p)) continue;
+        if (!p[6 + k] || !shows(p) || p[10]) continue;
         const ex = p[k * 2], ey = p[k * 2 + 1], key = ex + "," + ey + "," + p[4] + "," + p[5];
         if (seen[key]) continue; seen[key] = 1;
         lines[p[5] ? colKind(Math.round(ex / cs)) : rowKind(Math.round(ey / cs))].push(ex, ey);
       }
-      /* straight pieces that continue one another (the same face, cell after cell) are joined into one face */
+      /* straight pieces that continue one another (the same face, cell after cell, in the same material) are joined
+         into one face */
       const at = {}, runs = [];
-      for (const p of P) if (p[6] && shows(p)) at[p[0] + "," + p[1] + "," + p[4] + "," + p[5]] = p;
+      for (const p of P) if (p[6] && shows(p)) at[p[0] + "," + p[1] + "," + p[4] + "," + p[5] + "," + p[10]] = p;
       for (const p of P) {
         if (!shows(p) || p.used) continue;
-        if (p[6] && P.some(function (q) { return q !== p && q[7] && q[2] === p[0] && q[3] === p[1] && q[4] === p[4] && q[5] === p[5] && shows(q); })) continue;
+        if (p[6] && P.some(function (q) { return q !== p && q[7] && q[2] === p[0] && q[3] === p[1] && q[4] === p[4] && q[5] === p[5] && q[10] === p[10] && shows(q); })) continue;
         const r = p.slice(0, 6);
+        r[6] = p[10];
         let q = p; p.used = true;
-        while (q[7] && (q = at[q[2] + "," + q[3] + "," + p[4] + "," + p[5]]) && !q.used) { q.used = true; r[2] = q[2]; r[3] = q[3]; }
+        while (q[7] && (q = at[q[2] + "," + q[3] + "," + p[4] + "," + p[5] + "," + p[10]]) && !q.used) { q.used = true; r[2] = q[2]; r[3] = q[3]; }
         runs.push(r);
       }
       css();
@@ -911,11 +1024,13 @@ const RENDER = (function () {
         const nx = p[4], ny = p[5], len = Math.hypot(p[2] - p[0], p[3] - p[1]) || 1, ux = (p[2] - p[0]) / len * e, uy = (p[3] - p[1]) / len * e;
         const x0 = p[0] - ux, y0 = p[1] - uy, x1 = p[2] + ux, y1 = p[3] + uy;
         const b0x = TX + x0 * S, b0y = TY + y0 * S, b1x = TX + x1 * S, b1y = TY + y1 * S;
-        /* its tones: a mix of the front, lit (facing left) and shaded (facing right) faces' by its normal */
+        /* its tones: a mix of the front, lit (facing left) and shaded (facing right) faces' by its normal, in the
+           walls' material or a special block's own (LOOK) */
+        const M = LOOK[p[6]] || MAZE;
         const wf = Math.max(0, ny), wl = Math.max(0, -nx), ws = Math.max(0, nx), wt = wf + wl + ws || 1;
         const g = c.createLinearGradient((x0 + x1) / 2, (y0 + y1) / 2, (b0x + b1x) / 2, (b0y + b1y) / 2);
         for (let k = 0; k < 2; k++) {
-          const m = [0, 1, 2].map(function (i) { return Math.round((MAZE.front[k][i] * wf + MAZE.lit[k][i] * wl + MAZE.shaded[k][i] * ws) / wt); });
+          const m = [0, 1, 2].map(function (i) { return Math.round((M.front[k][i] * wf + M.lit[k][i] * wl + M.shaded[k][i] * ws) / wt); });
           g.addColorStop(k, "rgb(" + m.join(",") + ")");
         }
         c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.lineTo(b1x, b1y); c.lineTo(b0x, b0y); c.closePath();
@@ -927,6 +1042,10 @@ const RENDER = (function () {
         for (let i = 0; i < a.length; i += 2) { c.moveTo(fx + dpr * a[i], fy + dpr * a[i + 1]); c.lineTo(gx(a[i]), gy(a[i + 1])); }
         strokeKind(c, kind, widths);
       }
+      /* the obstacles' static art down among the walls: the special blocks' faces, the spikes, and what lies on the
+         floor below the stickman's depth (see "the obstacles"). In css px from the canvas's own corner (so proj works) */
+      c.setTransform(dpr, 0, 0, dpr, fx - V.ox * dpr, fy - V.oy * dpr);
+      staticDeep(c, P, shows, op);
       c.restore();
       /* the grid on the wall tops, on whole device pixels: a minor line on every cell edge, a major every GRID cells */
       c.save(); css(); c.clip(walls, "evenodd"); dev();
@@ -936,6 +1055,10 @@ const RENDER = (function () {
         for (let j = 1; j < H; j++) if (rowKind(j) === kind) { const y = snap(fy + j * D, widths[kind]); c.moveTo(fx, y); c.lineTo(fx + mw, y); }
         strokeKind(c, kind, widths);
       }
+      /* the special blocks' tops, in their own materials, over the grid and under the bevels */
+      c.setTransform(dpr, 0, 0, dpr, fx - V.ox * dpr, fy - V.oy * dpr);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x, m = matOf(i); if (m) blockTop(c, m, i, op); }
+      dev();
       /* the tops' edges round the floor: a soft lit bevel where the edge faces up or left, and the stage's crisp lit
          edge where a top meets the face below it (down or right). Edges between two wall cells get none, so connected
          walls read as one mass */
@@ -945,119 +1068,621 @@ const RENDER = (function () {
       c.restore();
       /* the block's outside edges, lit, like the stage's front edge and ledges */
       c.save(); css(); c.clip(outer); c.lineWidth = 2 * w / dpr; c.strokeStyle = MAZE.edge; c.stroke(outer); c.restore();
-      /* static obstacle art */
-      css();
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) drawStatic(c, L, vs, x, y, cs, op);
+      /* what stands on the tops: the magnets' horseshoes, goo splashed over the edges round it */
+      c.setTransform(dpr, 0, 0, dpr, fx - V.ox * dpr, fy - V.oy * dpr);
+      staticTops(c, walls, op);
       V.cache = cv2; V.cacheKey = k;
     }
-    function face(c, x, y, cs, d, fn) {
-      /* call fn with the outer edge of the wall cell (x, y) facing direction d */
-      const x0 = x * cs, y0 = y * cs;
-      if (d === 0) fn(x0, y0, x0 + cs, y0, 0, 1);
-      if (d === 1) fn(x0 + cs, y0, x0 + cs, y0 + cs, -1, 0);
-      if (d === 2) fn(x0 + cs, y0 + cs, x0, y0 + cs, 0, -1);
-      if (d === 3) fn(x0, y0 + cs, x0, y0, 1, 0);
+    /* ---------- the obstacles ----------
+       Every obstacle lives in the walls' world, drawn with the chest's craft (the shared helpers above): every point
+       goes through proj, so each leans with the walls round it (differently on the maze's left than on its right);
+       faces are toned by their normal, lit from the top left, with lit bevels on top and left edges and dark seams on
+       bottom and right ones; shadows fall on the floor to the bottom right; and anything down among the walls is seen
+       only through the floor's footprint, so the walls' tops in front hide its foot. Two kinds:
+         - solid obstacles (spike block, warded wall, sentry, one-way wall, magnet, an intact crumbling block, a closed
+           gate, a switch block while it is solid) are special wall blocks: buildCache draws their tops (blockTop) and
+           their faces (in their own material, LOOK, with the walls' rule that a face shows only if it turns towards
+           the vanishing point, and faceDeco on each) and what juts out of them (the spikes);
+         - floor obstacles stand on the floor of their cell, or hover over it with a shadow under them. The floor is
+           pushed well down behind the wall in front of it (up to most of a cell in a corridor), so whatever must be
+           read stands proud of it, like the chest, or hovers about the stickman's depth (STAND).
+       What goes under the trail and what over it, back to front:
+         1. the static layer (buildCache): the blocks, the spikes, and everything at or below the stickman's depth on
+            the floor: goo, the null field, the saw's track, the switch's plinth, the portals' rims, an open gate's
+            slots, rubble, an open switch block's frame. The trail is painted over these, as over the floor;
+         2. live parts below the trail (drawUnder): the portals' vortices, the switch's button, goo's shine and
+            bubbles, the null field's shimmer, the magnets' field. A cell once painted is spent (entering it again
+            ends the run), so the trail covering these is right;
+         3. the trail;
+         4. the sentries' sight, over the trail, so a painted cell in sight still reads as in sight;
+         5. what stands at or above the stickman's depth (drawOver): laser emitters and beams, the key, the shards, the
+            saw, the chest, and on the blocks' tops the sentries' eyes, the wards' glow and the one-way walls' arrows.
+       Then the stickman and the effects already drawn over it. Static art is drawn once: into buildCache, or into a
+       small canvas per cell (cached), so a frame only draws what moves. */
+    /* the special block a wall cell is (its kind, a key of LOOK), or 0: a plain wall, off the grid, or open now */
+    function matOf(i) { if (i < 0) return 0; const k = V.L.kind[i]; return LOOK[k] && R.solid(V.L, V.vs, i) ? k : 0; }
+    const DK = function () { return WALL_H * V.cs; };   /* css px per unit of depth (a wall's height, as on the middle row) */
+    /* a point of a face q (see drawFace) a across it and v down it */
+    function fpt(q, a, v) {
+      const tx = q[0][0] + (q[1][0] - q[0][0]) * a, ty = q[0][1] + (q[1][1] - q[0][1]) * a, bx = q[3][0] + (q[2][0] - q[3][0]) * a, by = q[3][1] + (q[2][1] - q[3][1]) * a;
+      return [tx + (bx - tx) * v, ty + (by - ty) * v];
     }
-    function drawStatic(c, L, vs, x, y, cs, op) {
-      const i = y * L.W + x, k = L.kind[i], X = x * cs, Y = y * cs, m = cs / 2;
-      const solidNow = R.solid(L, vs, i);
-      if (k === T.SPIKE) {
-        c.fillStyle = COL.spike;
-        for (let d = 0; d < 4; d++) {
-          if (!op(x + DX[d], y + DY[d])) continue;
-          face(c, x, y, cs, d, function (ax, ay, bx, by, nx, ny) {
-            /* the face runs a -> b; spikes point outwards (away from the block) */
-            const n = 3, len = cs * 0.2;
-            for (let s = 0; s < n; s++) {
-              const t0 = s / n, t1 = (s + 1) / n, tm = (t0 + t1) / 2;
-              const px = ax + (bx - ax) * tm, py = ay + (by - ay) * tm;
-              const dx = DX[d], dy = DY[d];
-              c.beginPath();
-              c.moveTo(ax + (bx - ax) * t0 - dx * 1, ay + (by - ay) * t0 - dy * 1);
-              c.lineTo(px + dx * len, py + dy * len);
-              c.lineTo(ax + (bx - ax) * t1 - dx * 1, ay + (by - ay) * t1 - dy * 1);
-              c.closePath(); c.fill();
-            }
-          });
-        }
-        c.strokeStyle = COL.spike; c.lineWidth = cs * 0.06; rr(c, X + cs * 0.2, Y + cs * 0.2, cs * 0.6, cs * 0.6, cs * 0.08); c.stroke();
-      } else if (k === T.WARD) {
-        c.strokeStyle = COL.ward; c.lineWidth = Math.max(1.2, cs * 0.05);
-        rr(c, X + cs * 0.14, Y + cs * 0.14, cs * 0.72, cs * 0.72, cs * 0.1); c.stroke();
-        c.beginPath(); c.moveTo(X + m, Y + cs * 0.26); c.lineTo(X + cs * 0.74, Y + m); c.lineTo(X + m, Y + cs * 0.74); c.lineTo(X + cs * 0.26, Y + m); c.closePath(); c.stroke();
-        c.beginPath(); c.moveTo(X + m, Y + cs * 0.36); c.lineTo(X + m, Y + cs * 0.64); c.moveTo(X + cs * 0.36, Y + m); c.lineTo(X + cs * 0.64, Y + m); c.stroke();
-      } else if (k === T.CRUMBLE) {
-        if (solidNow) {
-          c.strokeStyle = COL.crumble; c.lineWidth = Math.max(1, cs * 0.045); c.lineCap = "round";
-          c.beginPath();
-          c.moveTo(X + cs * 0.18, Y + cs * 0.3); c.lineTo(X + cs * 0.42, Y + cs * 0.46); c.lineTo(X + cs * 0.38, Y + cs * 0.7); c.lineTo(X + cs * 0.56, Y + cs * 0.84);
-          c.moveTo(X + cs * 0.42, Y + cs * 0.46); c.lineTo(X + cs * 0.7, Y + cs * 0.36); c.lineTo(X + cs * 0.82, Y + cs * 0.2);
-          c.moveTo(X + cs * 0.7, Y + cs * 0.36); c.lineTo(X + cs * 0.76, Y + cs * 0.62);
-          c.stroke();
+    function seg(c, a, b) { c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); }
+    function pathOf(c, pts, close) { c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (let j = 1; j < pts.length; j++) c.lineTo(pts[j][0], pts[j][1]); if (close) c.closePath(); }
+    /* a groove cut along points: a lit lip below and right of a dark cut, so it reads as cut in, lit from the top left */
+    function groove(c, pts, w, dark, lit) {
+      const o = Math.max(0.5, w * 0.55);
+      c.save(); c.translate(o, o); c.strokeStyle = lit; c.lineWidth = w * 0.8; pathOf(c, pts); c.stroke(); c.restore();
+      c.strokeStyle = dark; c.lineWidth = w; pathOf(c, pts); c.stroke();
+    }
+    /* a bolt head: its shade to the bottom right and a lit dome */
+    function bolt(c, x, y, r, M) {
+      c.fillStyle = M.boltShade || M.seam; c.beginPath(); c.arc(x + r * 0.3, y + r * 0.3, r, 0, TAU); c.fill();
+      c.fillStyle = M.bolt || M.edge; c.beginPath(); c.arc(x - r * 0.1, y - r * 0.1, r * 0.72, 0, TAU); c.fill();
+    }
+    /* edges (lit top left, dark bottom right) inside any polygon */
+    function polyEdges(c, pts, e, lit, dark) {
+      c.save(); pathOf(c, pts, true); c.clip();
+      for (const s of [1, -1]) {
+        c.beginPath(); c.rect(pts[0][0] - 1e4, pts[0][1] - 1e4, 2e4, 2e4);
+        c.moveTo(pts[0][0] + s * e, pts[0][1] + s * e); for (let j = 1; j < pts.length; j++) c.lineTo(pts[j][0] + s * e, pts[j][1] + s * e); c.closePath();
+        c.fillStyle = s > 0 ? lit : dark; c.fill("evenodd");
+      }
+      c.restore();
+    }
+    /* a small seeded random (the same art for the same cell every time) */
+    function seeded(s) { let a = (s * 2654435761) >>> 0; return function () { a = (a + 0x6D2B79F5) >>> 0; let x = Math.imul(a ^ (a >>> 15), a | 1); x ^= x + Math.imul(x ^ (x >>> 7), x | 61); return ((x ^ (x >>> 14)) >>> 0) / 4294967296; }; }
+    /* a soft glow (a radial gradient drawn once per view and colour, then scaled), added to what is under it */
+    function glow(c, x, y, r, rgb, a) {
+      const id = "glow" + rgb;
+      let g = V.sprites[id];
+      if (!g) {
+        g = V.sprites[id] = document.createElement("canvas"); g.width = g.height = 96;
+        const x2 = g.getContext("2d"), q = x2.createRadialGradient(48, 48, 0, 48, 48, 48);
+        q.addColorStop(0, "rgba(" + rgb + ",1)"); q.addColorStop(0.35, "rgba(" + rgb + ",.45)"); q.addColorStop(1, "rgba(" + rgb + ",0)");
+        x2.fillStyle = q; x2.fillRect(0, 0, 96, 96);
+      }
+      if (a <= 0.004) return;
+      c.save(); c.globalCompositeOperation = "lighter"; c.globalAlpha = Math.min(1, a); c.drawImage(g, x - r, y - r, r * 2, r * 2); c.restore();
+    }
+    /* a triangle's outward normal (x, y on the grid, z up) and its middle, from points [x, y, depth] round a centre */
+    function facetN(p, ctr) {
+      const k = DK(), h = function (q) { return [q[0], q[1], -q[2] * k]; }, a = h(p[0]), b = h(p[1]), d = h(p[2]), o = h(ctr);
+      const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+      let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      const m = [(a[0] + b[0] + d[0]) / 3, (a[1] + b[1] + d[1]) / 3, (a[2] + b[2] + d[2]) / 3];
+      if (n[0] * (m[0] - o[0]) + n[1] * (m[1] - o[1]) + n[2] * (m[2] - o[2]) < 0) n = [-n[0], -n[1], -n[2]];
+      return { n: n, x: m[0], y: m[1], z: -m[2] / k };
+    }
+    const opn = function (i) { return i >= 0 && !R.solid(V.L, V.vs, i); };
+    /* a gate's bars run across its passage: along y if the way through it runs left-right, else along x */
+    function gateAlongY(i) { const n = V.L.nb; return (opn(n[i * 4 + 1]) || opn(n[i * 4 + 3])) && !(opn(n[i * 4]) || opn(n[i * 4 + 2])); }
+    /* a one-way wall's chevron j (0..2), pointing d, in a cell centred on (x, y), added to the path */
+    function chevron(c, x, y, d, cs, j) {
+      const o = (j - 1) * 0.21 * cs + 0.07 * cs, px = -DY[d], py = DX[d], tx = x + DX[d] * o, ty = y + DY[d] * o, bk = 0.12 * cs, sd = 0.19 * cs;
+      c.moveTo(tx - DX[d] * bk + px * sd, ty - DY[d] * bk + py * sd); c.lineTo(tx, ty); c.lineTo(tx - DX[d] * bk - px * sd, ty - DY[d] * bk - py * sd);
+    }
+
+    /* ---- the special blocks' faces (buildCache, clipped to the face q; nx, ny its normal, out of the block) ---- */
+    function faceDeco(c, m, wi, q, nx, ny) {
+      const cs = V.cs, lw = Math.max(0.7, cs * 0.022), fine = cs >= 22;
+      c.lineCap = "butt"; c.lineJoin = "miter";
+      if (m === T.SPIKE) {
+        /* riveted steel: a hazard stripe under its top edge, a plate seam across, a rivet in each corner */
+        const M = SPIKE_LOOK, s = subFace(q, 0, 1, 0, 0.13);
+        c.save(); poly(c, s); c.clip(); c.fillStyle = M.stripeDark; c.fill();
+        c.strokeStyle = M.stripe; c.lineWidth = cs * 0.05; c.beginPath();
+        for (let a = -0.3; a < 1.2; a += 0.17) seg(c, fpt(q, a, -0.05), fpt(q, a + 0.12, 0.2));
+        c.stroke(); c.restore();
+        groove(c, [fpt(q, 0, 0.56), fpt(q, 1, 0.56)], lw, M.seam, M.edge);
+        if (fine) for (const p of [[0.12, 0.34], [0.88, 0.34], [0.12, 0.8], [0.88, 0.8]]) { const b = fpt(q, p[0], p[1]); bolt(c, b[0], b[1], cs * 0.026, M); }
+      } else if (m === T.WARD) {
+        /* carved stone: a border cut round the face, and a rune cut in its middle, faintly alight */
+        const M = WARD_LOOK, rune = [[[0.5, 0.3], [0.5, 0.76]], [[0.5, 0.44], [0.37, 0.31]], [[0.5, 0.44], [0.63, 0.31]], [[0.5, 0.62], [0.38, 0.75]]];
+        groove(c, [fpt(q, 0.1, 0.14), fpt(q, 0.9, 0.14), fpt(q, 0.9, 0.88), fpt(q, 0.1, 0.88), fpt(q, 0.1, 0.14)], lw, M.groove, M.grooveLit);
+        c.lineCap = "round";
+        for (const s of rune) groove(c, [fpt(q, s[0][0], s[0][1]), fpt(q, s[1][0], s[1][1])], lw * 1.3, M.groove, M.grooveLit);
+        c.strokeStyle = "rgba(" + M.rune + ",.6)"; c.lineWidth = lw * 0.6; c.beginPath();
+        for (const s of rune) seg(c, fpt(q, s[0][0], s[0][1]), fpt(q, s[1][0], s[1][1]));
+        c.stroke(); c.lineCap = "butt";
+      } else if (m === T.EYE) {
+        /* armour plates, and the sentry's watch light: a slit of blue under the top edge */
+        const M = EYE_LOOK;
+        for (const v of [0.42, 0.74]) groove(c, [fpt(q, 0, v), fpt(q, 1, v)], lw, M.seam, M.edge);
+        c.lineCap = "round";
+        c.strokeStyle = "rgba(" + M.scan + ",.95)"; c.lineWidth = Math.max(1.2, cs * 0.034); c.beginPath(); seg(c, fpt(q, 0.28, 0.21), fpt(q, 0.72, 0.21)); c.stroke();
+        c.strokeStyle = "rgba(225,246,255,.95)"; c.lineWidth = Math.max(0.6, cs * 0.012); c.stroke(); c.lineCap = "butt";
+        if (fine) for (const p of [[0.08, 0.42], [0.92, 0.42], [0.08, 0.74], [0.92, 0.74]]) { const b = fpt(q, p[0], p[1]); bolt(c, b[0], b[1], cs * 0.02, M); }
+      } else if (m === T.OW) {
+        const M = OW_LOOK, d = V.L.aux[wi];
+        if (DX[d] === nx && DY[d] === ny) {
+          /* the face its arrows point out of: an open membrane of light, the chevrons carrying on over the edge and
+             down it, out of the block */
+          const s = subFace(q, 0.12, 0.88, 0.07, 0.93), t = fpt(q, 0.5, 0.07), f = fpt(q, 0.5, 0.93);
+          c.fillStyle = lGrad(c, t[0], t[1], f[0], f[1], [[0, "rgba(" + M.glow + ",.75)"], [1, "rgba(" + M.glow + ",.2)"]]); poly(c, s); c.fill();
+          c.strokeStyle = M.trim; c.lineWidth = lw * 1.2; poly(c, s); c.stroke();
+          c.strokeStyle = "rgba(226,255,255,.95)"; c.lineWidth = Math.max(1, cs * 0.04); c.lineJoin = "round"; c.lineCap = "round";
+          for (const v of [0.32, 0.66]) { c.beginPath(); const a = fpt(q, 0.3, v - 0.17), b = fpt(q, 0.5, v), e = fpt(q, 0.7, v - 0.17); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineTo(e[0], e[1]); c.stroke(); }
         } else {
-          c.fillStyle = "rgba(10,10,16,.22)";
-          for (const p of [[0.25, 0.7], [0.62, 0.78], [0.45, 0.3], [0.78, 0.5], [0.3, 0.45]]) { c.beginPath(); c.arc(X + p[0] * cs, Y + p[1] * cs, cs * 0.04, 0, TAU); c.fill(); }
+          /* any other face is solid, only trimmed (the face the arrows come from is a wall like any other: it is
+             phased through, not opened) */
+          c.strokeStyle = "rgba(" + M.glow + ",.8)"; c.lineWidth = lw; poly(c, subFace(q, 0.1, 0.9, 0.12, 0.9)); c.stroke();
         }
-      } else if (k === T.GATE) {
-        if (solidNow) {
-          c.strokeStyle = COL.key; c.lineWidth = Math.max(1.2, cs * 0.07); c.lineCap = "round";
-          c.beginPath(); for (const fx of [0.28, 0.5, 0.72]) { c.moveTo(X + fx * cs, Y + cs * 0.16); c.lineTo(X + fx * cs, Y + cs * 0.84); } c.stroke();
-          c.fillStyle = COL.key; rr(c, X + cs * 0.34, Y + cs * 0.4, cs * 0.32, cs * 0.24, cs * 0.05); c.fill();
-          c.fillStyle = COL.wall; c.beginPath(); c.arc(X + m, Y + cs * 0.5, cs * 0.045, 0, TAU); c.fill();
-        } else {
-          c.setLineDash([cs * 0.08, cs * 0.08]); c.strokeStyle = "rgba(255,196,0,.7)"; c.lineWidth = Math.max(1, cs * 0.04);
-          rr(c, X + cs * 0.1, Y + cs * 0.1, cs * 0.8, cs * 0.8, cs * 0.12); c.stroke(); c.setLineDash([]);
+      } else if (m === T.MAGNET) {
+        /* blue steel, ribbed */
+        const M = MAGNET_LOOK;
+        for (const v of [0.3, 0.52, 0.74]) groove(c, [fpt(q, 0.06, v), fpt(q, 0.94, v)], lw, M.rib, M.ribLit);
+      } else if (m === T.CRUMBLE) {
+        /* a crack down the face, a branch off it, one side sunk a little */
+        const M = CRUMBLE_LOOK, r = seeded(wi * 7 + (nx + 2) * 3 + ny + 2), a0 = 0.3 + r() * 0.4;
+        const pts = [[a0, 0], [a0 + (r() - 0.5) * 0.3, 0.36], [a0 + (r() - 0.5) * 0.4, 0.7], [a0 + (r() - 0.5) * 0.3, 1]];
+        c.fillStyle = "rgba(30,44,6,.13)"; pathOf(c, pts.map(function (p) { return fpt(q, p[0], p[1]); }).concat([fpt(q, 1.1, 1), fpt(q, 1.1, 0)]), true); c.fill();
+        const br = [pts[1], [pts[1][0] + (r() < 0.5 ? -0.32 : 0.32), 0.56 + r() * 0.22]];
+        groove(c, pts.map(function (p) { return fpt(q, p[0], p[1]); }), lw * 1.3, M.crack, M.crackLit);
+        groove(c, br.map(function (p) { return fpt(q, p[0], p[1]); }), lw, M.crack, M.crackLit);
+      } else if (m === T.GATE) {
+        /* a cage: the dark inside it, heavy round gold bars rising from the floor in front of that, two crossbars and
+           a padlock plate */
+        const M = GATE_LOOK, t = fpt(q, 0.5, 0), f = fpt(q, 0.5, 1);
+        c.fillStyle = lGrad(c, t[0], t[1], f[0], f[1], M.well); poly(c, subFace(q, 0.04, 0.96, 0.05, 1.02)); c.fill();
+        for (const a of [0.18, 0.39, 0.61, 0.82]) {
+          const s = subFace(q, a - 0.058, a + 0.058, 0, 1.02);
+          c.fillStyle = lGrad(c, s[0][0], s[0][1], s[1][0], s[1][1], [[0, "#FFE48E"], [0.35, COL.key], [1, "#8E6200"]]); poly(c, s); c.fill();
         }
-      } else if (k === T.EYE) {
-        c.fillStyle = "#fff"; c.beginPath(); c.ellipse(X + m, Y + m, cs * 0.32, cs * 0.22, 0, 0, TAU); c.fill();
-      } else if (k === T.OW) {
-        const d = L.aux[i];
-        c.strokeStyle = COL.ow; c.lineWidth = Math.max(1.4, cs * 0.075); c.lineCap = "round"; c.lineJoin = "round";
-        for (const o of [-0.16, 0.12]) {
-          const tx = X + m + DX[d] * o * cs, ty = Y + m + DY[d] * o * cs, px = -DY[d], py = DX[d];
-          c.beginPath();
-          c.moveTo(tx - DX[d] * cs * 0.13 + px * cs * 0.2, ty - DY[d] * cs * 0.13 + py * cs * 0.2);
-          c.lineTo(tx + DX[d] * cs * 0.07, ty + DY[d] * cs * 0.07);
-          c.lineTo(tx - DX[d] * cs * 0.13 - px * cs * 0.2, ty - DY[d] * cs * 0.13 - py * cs * 0.2);
-          c.stroke();
+        for (const v of [[0.1, 0.2], [0.8, 0.9]]) {
+          const s = subFace(q, 0.03, 0.97, v[0], v[1]); drawFace(c, s, CHEST.goldFace, nx, ny);
+          c.strokeStyle = CHEST.goldEdge; c.lineWidth = lw * 0.8; c.beginPath(); seg(c, s[0], s[1]); c.stroke();
+          c.strokeStyle = CHEST.goldSeam; c.beginPath(); seg(c, s[3], s[2]); c.stroke();
         }
-      } else if (k === T.RED || k === T.BLUE) {
-        const col = k === T.RED ? COL.red : COL.blue;
-        if (solidNow) {
-          c.fillStyle = col; rr(c, X + cs * 0.12, Y + cs * 0.12, cs * 0.76, cs * 0.76, cs * 0.12); c.fill();
-          c.fillStyle = "rgba(10,10,16,.35)"; rr(c, X + cs * 0.3, Y + cs * 0.3, cs * 0.4, cs * 0.4, cs * 0.06); c.fill();
-        } else {
-          c.setLineDash([cs * 0.08, cs * 0.07]); c.strokeStyle = col; c.lineWidth = Math.max(1.2, cs * 0.05);
-          rr(c, X + cs * 0.14, Y + cs * 0.14, cs * 0.72, cs * 0.72, cs * 0.12); c.stroke(); c.setLineDash([]);
-        }
-      } else if (k === T.MAGNET) {
-        /* a blue block with a horseshoe magnet on it */
-        c.fillStyle = COL.magnet; rr(c, X + cs * 0.06, Y + cs * 0.06, cs * 0.88, cs * 0.88, cs * 0.14); c.fill();
-        c.lineCap = "butt"; c.lineWidth = cs * 0.15;
-        c.strokeStyle = "#fff"; c.beginPath(); c.arc(X + m, Y + cs * 0.44, cs * 0.2, Math.PI, 0, false); c.stroke();
-        c.beginPath(); c.moveTo(X + cs * 0.3, Y + cs * 0.43); c.lineTo(X + cs * 0.3, Y + cs * 0.6); c.moveTo(X + cs * 0.7, Y + cs * 0.43); c.lineTo(X + cs * 0.7, Y + cs * 0.6); c.stroke();
-        c.strokeStyle = COL.laser; c.beginPath(); c.moveTo(X + cs * 0.3, Y + cs * 0.6); c.lineTo(X + cs * 0.3, Y + cs * 0.76); c.moveTo(X + cs * 0.7, Y + cs * 0.6); c.lineTo(X + cs * 0.7, Y + cs * 0.76); c.stroke();
-      } else if (k === T.NULL) {
-        c.save(); c.beginPath(); c.rect(X, Y, cs, cs); c.clip();
-        c.strokeStyle = "rgba(74,81,92,.45)"; c.lineWidth = Math.max(1, cs * 0.04);
-        c.beginPath(); for (let s = -cs; s < cs * 2; s += cs * 0.22) { c.moveTo(X + s, Y); c.lineTo(X + s - cs, Y + cs); } c.stroke();
-        c.restore();
-      } else if (k === T.TRACK) {
-        c.strokeStyle = "rgba(10,10,16,.28)"; c.lineWidth = Math.max(1.5, cs * 0.08); c.lineCap = "round";
-        const L2 = L;
-        for (let d = 1; d <= 2; d++) { const n = L2.nb[i * 4 + d]; if (n >= 0 && L2.kind[n] === T.TRACK) { c.beginPath(); c.moveTo(X + m, Y + m); c.lineTo(X + m + DX[d] * cs, Y + m + DY[d] * cs); c.stroke(); } }
-        c.fillStyle = "rgba(10,10,16,.28)"; c.beginPath(); c.arc(X + m, Y + m, cs * 0.07, 0, TAU); c.fill();
-      } else if (k === T.GOO) {
-        c.fillStyle = COL.goo;
-        for (let d = 0; d < 4; d++) {
-          if (op(x + DX[d], y + DY[d])) continue;
-          const bx = X + m + DX[d] * m, by = Y + m + DY[d] * m;
-          c.beginPath(); c.ellipse(bx, by, DX[d] ? cs * 0.22 : cs * 0.44, DY[d] ? cs * 0.22 : cs * 0.44, 0, 0, TAU); c.fill();
-        }
-        c.beginPath(); c.arc(X + m, Y + m, cs * 0.16, 0, TAU); c.fill();
-        c.fillStyle = "rgba(255,255,255,.55)"; c.beginPath(); c.arc(X + m - cs * 0.05, Y + m - cs * 0.05, cs * 0.05, 0, TAU); c.fill();
+        const pl = subFace(q, 0.37, 0.63, 0.36, 0.68); drawFace(c, pl, CHEST.goldFace, nx, ny);
+        c.strokeStyle = CHEST.goldSeam; c.lineWidth = lw * 0.8; poly(c, pl); c.stroke();
+        c.fillStyle = CHEST.keyhole; poly(c, subFace(q, 0.47, 0.53, 0.45, 0.6)); c.fill();
+      } else if (m === T.RED || m === T.BLUE) {
+        /* glassy energy: a core of light inside, a bright rim, a sheen across */
+        const M = LOOK[m], s = subFace(q, 0.16, 0.84, 0.14, 0.86), t = fpt(q, 0.5, 0.14), f = fpt(q, 0.5, 0.86);
+        c.fillStyle = lGrad(c, t[0], t[1], f[0], f[1], [[0, "rgba(" + M.core + ",.7)"], [1, "rgba(" + M.core + ",.1)"]]); poly(c, s); c.fill();
+        c.strokeStyle = M.rim; c.lineWidth = lw * 1.2; c.beginPath(); seg(c, q[0], q[1]); c.stroke();
+        c.strokeStyle = "rgba(" + M.core + ",.6)"; c.lineWidth = lw * 0.8; c.beginPath(); seg(c, q[0], q[3]); seg(c, q[1], q[2]); c.stroke();
+        c.strokeStyle = "rgba(255,255,255,.32)"; c.lineWidth = cs * 0.05; c.beginPath(); seg(c, fpt(q, 0.22, 0.1), fpt(q, 0.42, 0.9)); c.stroke();
       }
     }
+
+    /* ---- the special blocks' tops (buildCache, inside the walls' tops; i the cell) ---- */
+    function blockTop(c, m, i) {
+      const L = V.L, cs = V.cs, X = V.ox + (i % L.W) * cs, Y = V.oy + ((i / L.W) | 0) * cs, x = X + cs / 2, y = Y + cs / 2;
+      const M = LOOK[m], e = Math.max(0.6, cs * 0.028), lw = Math.max(0.7, cs * 0.022), ins = cs * 0.03, fine = cs >= 22;
+      c.lineCap = "butt"; c.lineJoin = "miter";
+      /* its own block set in the wall: its top in its material, bevelled, a seam round it where it meets the walls */
+      c.fillStyle = lGrad(c, X, Y, X + cs, Y + cs, M.top); c.fillRect(X, Y, cs, cs);
+      if (m === T.CRUMBLE) {
+        /* split into chunks by cracks: dark between them, each chunk a little out of line, lit on its top left */
+        const fx = i & 1, fy = (i >> 1) & 1, r = seeded(i + 11);
+        c.fillStyle = M.crack; c.fillRect(X, Y, cs, cs);
+        CRUMBLE_CHUNKS.forEach(function (ch, j) {
+          let mx = 0, my = 0;
+          const pts = ch.map(function (p) { const px = X + (fx ? 1 - p[0] : p[0]) * cs, py = Y + (fy ? 1 - p[1] : p[1]) * cs; mx += px; my += py; return [px, py]; });
+          mx /= pts.length; my /= pts.length;
+          const g = cs * 0.026, ox = (r() - 0.5) * cs * 0.03, oy = (r() - 0.5) * cs * 0.03;
+          const q = pts.map(function (p) { const dx = mx - p[0], dy = my - p[1], l = Math.hypot(dx, dy) || 1; return [p[0] + dx / l * g + ox, p[1] + dy / l * g + oy]; });
+          c.fillStyle = lGrad(c, X, Y, X + cs, Y + cs, M.top); pathOf(c, q, true); c.fill();
+          c.fillStyle = j % 2 ? "rgba(255,255,255,.1)" : "rgba(40,60,0,.09)"; c.fill();
+          polyEdges(c, q, e, M.edge, M.seam);
+        });
+        c.strokeStyle = M.seam; c.lineWidth = lw; c.strokeRect(X + lw / 2, Y + lw / 2, cs - lw, cs - lw);
+        return;
+      }
+      edges(c, X + ins, Y + ins, cs - 2 * ins, cs - 2 * ins, cs * 0.06, e, M.edge, M.seam);
+      c.strokeStyle = M.seam; c.lineWidth = lw; c.strokeRect(X + lw / 2, Y + lw / 2, cs - lw, cs - lw);
+      if (m === T.SPIKE) {
+        /* a riveted plate, hazard stripes across it */
+        const p = cs * 0.16, w = cs - 2 * p, hb = cs * 0.13;
+        c.fillStyle = lGrad(c, X + p, Y + p, X + cs - p, Y + cs - p, M.plate); rr(c, X + p, Y + p, w, w, cs * 0.05); c.fill();
+        c.save(); c.beginPath(); c.rect(X + p + e, y - hb, w - 2 * e, hb * 2); c.clip();
+        c.fillStyle = M.stripeDark; c.fill();
+        c.strokeStyle = M.stripe; c.lineWidth = cs * 0.065; c.beginPath();
+        for (let s = -cs; s < cs; s += cs * 0.18) { c.moveTo(x + s, y + hb); c.lineTo(x + s + hb * 2, y - hb); }
+        c.stroke(); c.restore();
+        edges(c, X + p + e, y - hb, w - 2 * e, hb * 2, 0, e * 0.8, "rgba(0,0,0,.35)", "rgba(255,226,190,.35)");
+        edges(c, X + p, Y + p, w, w, cs * 0.05, e, M.edge, M.seam);
+        if (fine) for (const q of [[p + cs * 0.07, p + cs * 0.07], [cs - p - cs * 0.07, p + cs * 0.07], [p + cs * 0.07, cs - p - cs * 0.07], [cs - p - cs * 0.07, cs - p - cs * 0.07]]) bolt(c, X + q[0], Y + q[1], cs * 0.028, M);
+      } else if (m === T.WARD) {
+        /* a rune circle cut into it: a dark groove with a lit lip, ticks round it, and a diamond and cross inside;
+           its glow is live (wardLive) */
+        const R0 = cs * 0.3, gw = Math.max(1.1, cs * 0.05), o = Math.max(0.5, gw * 0.45);
+        c.strokeStyle = M.grooveLit; c.lineWidth = gw * 0.8; c.beginPath(); c.arc(x + o, y + o, R0, 0, TAU); c.stroke();
+        c.strokeStyle = M.groove; c.lineWidth = gw; c.beginPath(); c.arc(x, y, R0, 0, TAU); c.stroke();
+        const dia = [[x, y - cs * 0.17], [x + cs * 0.17, y], [x, y + cs * 0.17], [x - cs * 0.17, y], [x, y - cs * 0.17]];
+        groove(c, dia, gw * 0.75, M.groove, M.grooveLit);
+        c.lineCap = "round";
+        groove(c, [[x, y - cs * 0.08], [x, y + cs * 0.08]], gw * 0.7, M.groove, M.grooveLit);
+        groove(c, [[x - cs * 0.08, y], [x + cs * 0.08, y]], gw * 0.7, M.groove, M.grooveLit);
+        if (fine) for (let j = 0; j < 8; j++) {
+          const a = j / 8 * TAU + TAU / 16, r0 = R0 + gw * 1.2, r1 = R0 + gw * 2.2;
+          groove(c, [[x + Math.cos(a) * r0, y + Math.sin(a) * r0], [x + Math.cos(a) * r1, y + Math.sin(a) * r1]], gw * 0.55, M.groove, M.grooveLit);
+        }
+        c.lineCap = "butt";
+        c.strokeStyle = "rgba(" + M.rune + ",.5)"; c.lineWidth = gw * 0.4; c.beginPath(); c.arc(x, y, R0, 0, TAU); c.stroke();
+        pathOf(c, dia); c.stroke();
+      } else if (m === T.EYE) {
+        /* an armour plate round a socket: an elliptical hollow, its far rim in shade and its near rim lit. The
+           eyeball in it is live (eyeLive) */
+        const p = cs * 0.09, rx = cs * 0.33, ry = cs * 0.25;
+        c.fillStyle = lGrad(c, X + p, Y + p, X + cs - p, Y + cs - p, M.plate); rr(c, X + p, Y + p, cs - 2 * p, cs - 2 * p, cs * 0.1); c.fill();
+        edges(c, X + p, Y + p, cs - 2 * p, cs - 2 * p, cs * 0.1, e, M.edge, M.seam);
+        c.fillStyle = vGrad(c, y - ry, y + ry, M.socket); c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, TAU); c.fill();
+        c.lineWidth = e * 1.4; c.strokeStyle = M.seam; c.beginPath(); c.ellipse(x, y, rx, ry, 0, Math.PI * 0.95, Math.PI * 1.9); c.stroke();
+        c.lineWidth = e; c.strokeStyle = M.edge; c.beginPath(); c.ellipse(x, y, rx + e * 0.5, ry + e * 0.5, 0, -0.15, Math.PI * 0.85); c.stroke();
+        if (fine) for (const q of [[0.17, 0.17], [0.83, 0.17], [0.17, 0.83], [0.83, 0.83]]) bolt(c, X + q[0] * cs, Y + q[1] * cs, cs * 0.024, M);
+      } else if (m === T.OW) {
+        /* a cyan trim round it, and the chevrons' inlay: dark channels, faintly lit (the light flows along them,
+           owLive) */
+        const d = L.aux[i], p = cs * 0.1;
+        c.strokeStyle = M.trim; c.lineWidth = Math.max(1, cs * 0.035); rr(c, X + p, Y + p, cs - 2 * p, cs - 2 * p, cs * 0.07); c.stroke();
+        c.lineCap = "round"; c.lineJoin = "round";
+        c.beginPath(); for (let j = 0; j < 3; j++) chevron(c, x, y, d, cs, j);
+        c.strokeStyle = M.inlay; c.lineWidth = cs * 0.12; c.stroke();
+        c.strokeStyle = "rgba(" + M.glow + ",.5)"; c.lineWidth = cs * 0.045; c.stroke();
+        c.lineCap = "butt"; c.lineJoin = "miter";
+      } else if (m === T.MAGNET) {
+        /* ribbed blue steel (the horseshoe on it is drawn over the bevels, staticTops) */
+        for (const v of [0.2, 0.8]) groove(c, [[X + cs * 0.12, Y + cs * v], [X + cs * 0.88, Y + cs * v]], lw, M.rib, M.ribLit);
+      } else if (m === T.GATE) {
+        /* looking down into the cage: a dark well inside a frame, the bars' gold tops in a row across the passage,
+           the crossbar joining them and the padlock plate in the middle */
+        const p = cs * 0.12, ay = gateAlongY(i), bw = cs * 0.075;
+        c.fillStyle = lGrad(c, X, Y, X, Y + cs, M.well); rr(c, X + p, Y + p, cs - 2 * p, cs - 2 * p, cs * 0.06); c.fill();
+        edges(c, X + p, Y + p, cs - 2 * p, cs - 2 * p, cs * 0.06, e * 1.4, "rgba(0,0,0,.55)", "rgba(255,240,200,.3)");
+        const bar = ay ? [x - bw / 2, Y + p * 0.6, bw, cs - p * 1.2] : [X + p * 0.6, y - bw / 2, cs - p * 1.2, bw];
+        c.fillStyle = lGrad(c, bar[0], bar[1], bar[0] + bar[2], bar[1] + bar[3], CHEST.gold); c.fillRect(bar[0], bar[1], bar[2], bar[3]);
+        edges(c, bar[0], bar[1], bar[2], bar[3], 0, e * 0.8, CHEST.goldEdge, CHEST.goldSeam);
+        for (const u of [-0.29, -0.1, 0.1, 0.29]) {
+          const bx = ay ? x : x + u * cs, by = ay ? y + u * cs : y, r = cs * 0.062;
+          c.fillStyle = lGrad(c, bx - r, by - r, bx + r, by + r, CHEST.gold); c.beginPath(); c.arc(bx, by, r, 0, TAU); c.fill();
+          c.strokeStyle = CHEST.goldSeam; c.lineWidth = lw * 0.7; c.stroke();
+          c.fillStyle = CHEST.goldEdge; c.beginPath(); c.arc(bx - r * 0.3, by - r * 0.3, r * 0.35, 0, TAU); c.fill();
+        }
+        const pw = cs * 0.2, ph = cs * 0.24;
+        c.fillStyle = lGrad(c, x - pw / 2, y - ph / 2, x + pw / 2, y + ph / 2, CHEST.gold); rr(c, x - pw / 2, y - ph / 2, pw, ph, cs * 0.04); c.fill();
+        edges(c, x - pw / 2, y - ph / 2, pw, ph, cs * 0.04, e * 0.8, CHEST.goldEdge, CHEST.goldSeam);
+        c.fillStyle = CHEST.keyhole; c.beginPath(); c.arc(x, y - ph * 0.08, pw * 0.15, 0, TAU); c.fill(); c.fillRect(x - pw * 0.06, y - ph * 0.08, pw * 0.12, ph * 0.3);
+      } else if (m === T.RED || m === T.BLUE) {
+        /* glassy energy: a core of light, a bright rim inside the bevel, an inner frame and a sheen */
+        const p = cs * 0.09, g = c.createRadialGradient(x, y, 0, x, y, cs * 0.38);
+        g.addColorStop(0, "rgba(" + M.core + ",.95)"); g.addColorStop(0.5, "rgba(" + M.core + ",.35)"); g.addColorStop(1, "rgba(" + M.core + ",0)");
+        c.fillStyle = g; c.fillRect(X, Y, cs, cs);
+        c.strokeStyle = M.rim; c.lineWidth = Math.max(1, cs * 0.03); rr(c, X + p, Y + p, cs - 2 * p, cs - 2 * p, cs * 0.07); c.stroke();
+        c.strokeStyle = "rgba(" + M.core + ",.7)"; c.lineWidth = Math.max(0.6, cs * 0.014); rr(c, X + cs * 0.24, Y + cs * 0.24, cs * 0.52, cs * 0.52, cs * 0.04); c.stroke();
+        c.save(); rr(c, X + p, Y + p, cs - 2 * p, cs - 2 * p, cs * 0.07); c.clip();
+        c.strokeStyle = "rgba(255,255,255,.4)"; c.lineWidth = cs * 0.09; c.beginPath(); c.moveTo(X + cs * 0.1, Y + cs * 0.42); c.lineTo(X + cs * 0.42, Y + cs * 0.1); c.stroke();
+        c.restore();
+      }
+    }
+
+    /* ---- what stands on the walls' tops (buildCache, after the bevels): magnets' horseshoes, goo over the edges ---- */
+    function staticTops(c, walls) {
+      const L = V.L, cs = V.cs;
+      for (let i = 0; i < L.N; i++) {
+        const k = L.kind[i];
+        if (k === T.MAGNET) horseshoe(c, cx(i), cy(i));
+        if (k !== T.GOO) continue;
+        /* goo splashed up over the edges of the walls round it: glossy blobs on their tops along the edge */
+        c.save(); c.translate(V.ox, V.oy); c.clip(walls, "evenodd"); c.translate(-V.ox, -V.oy);
+        const r = seeded(i * 13 + 5);
+        for (let d = 0; d < 4; d++) {
+          if (opn(L.nb[i * 4 + d])) continue;
+          const ex = cx(i) + DX[d] * cs / 2, ey = cy(i) + DY[d] * cs / 2, px = -DY[d], py = DX[d];
+          for (let j = 0; j < 3; j++) {
+            const s = (j - 1) * 0.28 + (r() - 0.5) * 0.12, rad = cs * (0.045 + r() * 0.04), dd = cs * (0.01 + r() * 0.05);
+            const bx = ex + px * s * cs + DX[d] * dd, by = ey + py * s * cs + DY[d] * dd;
+            c.fillStyle = lGrad(c, bx - rad, by - rad, bx + rad, by + rad, GOO_LOOK.top); c.beginPath(); c.arc(bx, by, rad, 0, TAU); c.fill();
+            c.strokeStyle = GOO_LOOK.rim; c.lineWidth = Math.max(0.5, cs * 0.01); c.stroke();
+            c.fillStyle = GOO_LOOK.spec; c.beginPath(); c.arc(bx - rad * 0.35, by - rad * 0.35, rad * 0.28, 0, TAU); c.fill();
+          }
+        }
+        c.restore();
+      }
+    }
+    /* a horseshoe magnet mounted on the block's top, its poles (red) towards the viewer: extruded up from the top, its
+       sides darker, its top lit with a lit edge */
+    function horseshoe(c, x, y) {
+      const cs = V.cs, Mg = OB.magnet, M = MAGNET_LOOK, r = Mg.r * cs, w = Mg.w * cs, cy0 = y - cs * 0.05, leg = cs * 0.2, pole = cs * 0.09;
+      const arcPath = function () { c.beginPath(); c.moveTo(x - r, cy0 + leg - pole); c.lineTo(x - r, cy0); c.arc(x, cy0, r, Math.PI, 0); c.lineTo(x + r, cy0 + leg - pole); };
+      const polePath = function () { c.beginPath(); c.moveTo(x - r, cy0 + leg - pole); c.lineTo(x - r, cy0 + leg); c.moveTo(x + r, cy0 + leg - pole); c.lineTo(x + r, cy0 + leg); };
+      c.save(); c.lineCap = "butt"; c.lineJoin = "round";
+      /* its shadow on the top, to the bottom right */
+      c.save(); c.translate(cs * 0.05, cs * 0.06); c.strokeStyle = "rgba(10,20,70,.35)"; c.lineWidth = w * 1.1; arcPath(); c.stroke(); polePath(); c.stroke(); c.restore();
+      const n = 4;
+      for (let j = 0; j <= n; j++) {
+        const z = -Mg.lift * j / n;
+        c.save(); atDepth(c, z);
+        if (j < n) { c.strokeStyle = M.shoeSide; c.lineWidth = w; arcPath(); c.stroke(); c.strokeStyle = M.poleSide; polePath(); c.stroke(); }
+        else {
+          c.strokeStyle = lGrad(c, x - r - w, cy0 - r - w, x + r + w, cy0 + leg, M.shoe); c.lineWidth = w; arcPath(); c.stroke();
+          c.strokeStyle = lGrad(c, x - r, cy0 + leg - pole, x + r, cy0 + leg, M.pole); polePath(); c.stroke();
+          /* the lit edge round its outside top left, and the seam where the red poles meet the steel */
+          c.strokeStyle = "rgba(255,255,255,.9)"; c.lineWidth = Math.max(0.6, cs * 0.016);
+          c.beginPath(); c.moveTo(x - r - w / 2, cy0 + leg - pole); c.lineTo(x - r - w / 2, cy0); c.arc(x, cy0, r + w / 2, Math.PI, Math.PI * 1.55); c.stroke();
+          c.strokeStyle = "rgba(60,8,16,.6)"; c.beginPath(); c.moveTo(x - r - w / 2, cy0 + leg - pole); c.lineTo(x - r + w / 2, cy0 + leg - pole); c.moveTo(x + r - w / 2, cy0 + leg - pole); c.lineTo(x + r + w / 2, cy0 + leg - pole); c.stroke();
+        }
+        c.restore();
+      }
+      c.restore();
+    }
+
+    /* ---- down among the walls (buildCache, inside the floor's footprint, css px from the canvas's corner) ---- */
+    function staticDeep(c, P, shows, op) {
+      const L = V.L, ox = V.ox, oy = V.oy;
+      const quad = function (p) { return [[ox + p[0], oy + p[1]], [ox + p[2], oy + p[3]], proj(ox + p[2], oy + p[3], 1), proj(ox + p[0], oy + p[1], 1)]; };
+      const straight = function (p) { return Math.abs(p[4]) === 1 || Math.abs(p[5]) === 1; };
+      /* the special blocks' faces, each in its own clip */
+      for (const p of P) {
+        if (!p[10] || !straight(p) || !shows(p)) continue;
+        const q = quad(p); c.save(); poly(c, q); c.clip(); faceDeco(c, p[10], p[8], q, p[4], p[5]); c.restore();
+      }
+      /* goo climbing the faces round it */
+      for (const p of P) {
+        if (p[9] < 0 || L.kind[p[9]] !== T.GOO || !shows(p)) continue;
+        const q = quad(p); c.save(); poly(c, q); c.clip(); gooCoat(c, q, p[9] * 4 + (p[4] + 2) * 2 + p[5]); c.restore();
+      }
+      /* what lies flat on the floor (seen only where the floor is): the track, plates, slots, pads, dust, shadows */
+      c.save(); clipDeep(c);
+      trackSlots(c);
+      for (let i = 0; i < L.N; i++) floorFlat(c, i);
+      c.restore();
+      /* what stands on the floor, back to front */
+      for (let i = 0; i < L.N; i++) floorRaised(c, i);
+      /* the spikes, deepest first */
+      spikes(c);
+    }
+    /* goo up a face q: a coat rising from its foot with a wobbly top, and drips running down from the top edge */
+    function gooCoat(c, q, seed) {
+      const r = seeded(seed), cs = V.cs, top = [], n = 8;
+      const ph = r() * 6, ph2 = r() * 6;
+      for (let j = 0; j <= 16; j++) { const a = j / 16; top.push(fpt(q, a, 0.52 + 0.1 * Math.sin(a * 5 + ph) + 0.05 * Math.sin(a * 11 + ph2))); }
+      const t = fpt(q, 0.5, 0.4), f = fpt(q, 0.5, 1);
+      c.fillStyle = lGrad(c, t[0], t[1], f[0], f[1], GOO_LOOK.coat);
+      pathOf(c, top.concat([fpt(q, 1, 1.05), fpt(q, 0, 1.05)]), true); c.fill();
+      c.strokeStyle = "rgba(200,255,214,.75)"; c.lineWidth = Math.max(0.6, cs * 0.016); pathOf(c, top); c.stroke();
+      for (let j = 0; j < 2; j++) {
+        /* a drip: thin where it leaves the edge, swelling into a drop */
+        const a = 0.2 + r() * 0.6, len = 0.22 + r() * 0.26, w = cs * (0.04 + r() * 0.025), p0 = fpt(q, a, 0), p1 = fpt(q, a, len);
+        c.fillStyle = COL.goo; c.beginPath(); c.moveTo(p0[0] - w * 0.3, p0[1]); c.lineTo(p0[0] + w * 0.3, p0[1]);
+        c.quadraticCurveTo(p1[0] + w * 0.15, p1[1] - w * 1.2, p1[0] + w * 0.62, p1[1]); c.arc(p1[0], p1[1], w * 0.62, 0, Math.PI);
+        c.quadraticCurveTo(p1[0] - w * 0.15, p1[1] - w * 1.2, p0[0] - w * 0.3, p0[1]); c.fill();
+        c.fillStyle = GOO_LOOK.spec; c.beginPath(); c.arc(p1[0] - w * 0.2, p1[1] - w * 0.1, w * 0.18, 0, TAU); c.fill();
+      }
+    }
+    /* the saw's track: a slot in the floor through the track's cells, joined between neighbours: a dark inside, its
+       lip lit on the bottom right (facing the light) and in shade on the top left, a lighter strip down its far wall */
+    function trackSlots(c) {
+      const L = V.L, cs = V.cs, segs = [];
+      for (let i = 0; i < L.N; i++) {
+        if (L.kind[i] !== T.TRACK) continue;
+        let joined = false;
+        for (let d = 0; d < 4; d++) { const n = L.nb[i * 4 + d]; if (n >= 0 && L.kind[n] === T.TRACK) { joined = true; if (d === 1 || d === 2) segs.push([cx(i), cy(i), cx(n), cy(n)]); } }
+        if (!joined) segs.push([cx(i), cy(i), cx(i) + 0.01, cy(i)]);
+      }
+      if (!segs.length) return;
+      const w = cs * 0.15, e = Math.max(0.7, cs * 0.025), path = function (o) { c.beginPath(); for (const s of segs) { c.moveTo(s[0] + o, s[1] + o); c.lineTo(s[2] + o, s[3] + o); } };
+      c.save(); atDepth(c, 1); c.lineCap = "round";
+      c.strokeStyle = "rgba(255,255,255,.85)"; c.lineWidth = w + 2 * e; path(e); c.stroke();
+      c.strokeStyle = "rgba(40,48,60,.55)"; path(-e * 0.6); c.stroke();
+      c.strokeStyle = "#46505d"; c.lineWidth = w; path(0); c.stroke();
+      c.strokeStyle = "#262d36"; c.lineWidth = w * 0.55; path(-w * 0.12); c.stroke();
+      c.strokeStyle = "rgba(120,132,148,.7)"; c.lineWidth = w * 0.22; path(w * 0.26); c.stroke();
+      c.restore();
+    }
+    /* flat on the floor of cell i (inside clipDeep) */
+    function floorFlat(c, i) {
+      const L = V.L, vs = V.vs, k = L.kind[i], cs = V.cs, x = cx(i), y = cy(i), X = x - cs / 2, Y = y - cs / 2;
+      if (k === T.NULL) {
+        /* a recessed plate: a dark well, the plate a little down in it, grey hazard stripes, its lip lit bottom right */
+        c.save(); atDepth(c, 1);
+        const p = cs * 0.06, q = cs * 0.1, w = cs - 2 * q;
+        c.fillStyle = NULL_LOOK.well; rr(c, X + p, Y + p, cs - 2 * p, cs - 2 * p, cs * 0.06); c.fill();
+        c.save(); rr(c, X + q, Y + q, w, w, cs * 0.04); c.clip();
+        c.fillStyle = NULL_LOOK.plate; c.fillRect(X, Y, cs, cs);
+        c.strokeStyle = NULL_LOOK.stripe; c.lineWidth = cs * 0.075; c.beginPath();
+        for (let s = -cs; s < cs * 2; s += cs * 0.22) { c.moveTo(X + s, Y); c.lineTo(X + s - cs, Y + cs); }
+        c.stroke(); c.restore();
+        edges(c, X + q, Y + q, w, w, cs * 0.04, Math.max(0.6, cs * 0.03), "rgba(20,24,30,.45)", NULL_LOOK.edge);
+        c.restore();
+      } else if (k === T.GATE && !R.solid(L, vs, i)) {
+        /* open: the bars sunk into slots across the passage, a dark slot each, lit on its lip, the gold of the bar's
+           top glinting in it */
+        c.save(); atDepth(c, 1);
+        const ay = gateAlongY(i), sw = cs * 0.1, sh = cs * 0.075, e = Math.max(0.6, cs * 0.022);
+        c.strokeStyle = "rgba(255,255,255,.6)"; c.lineWidth = cs * 0.045; c.beginPath();
+        ay ? (c.moveTo(x, Y + cs * 0.12), c.lineTo(x, Y + cs * 0.88)) : (c.moveTo(X + cs * 0.12, y), c.lineTo(X + cs * 0.88, y)); c.stroke();
+        c.strokeStyle = "rgba(60,48,20,.3)"; c.lineWidth = cs * 0.02; c.stroke();
+        for (const u of [-0.29, -0.1, 0.1, 0.29]) {
+          const bx = ay ? x : x + u * cs, by = ay ? y + u * cs : y, w = ay ? sh : sw, h = ay ? sw : sh;
+          c.fillStyle = "rgba(255,255,255,.8)"; rr(c, bx - w / 2 + e, by - h / 2 + e, w, h, Math.min(w, h) * 0.4); c.fill();
+          c.fillStyle = "#1d1810"; rr(c, bx - w / 2, by - h / 2, w, h, Math.min(w, h) * 0.4); c.fill();
+          c.fillStyle = lGrad(c, bx - w / 2, by - h / 2, bx + w / 2, by + h / 2, CHEST.gold); c.beginPath(); c.ellipse(bx + e * 0.4, by + e * 0.4, w * 0.3, h * 0.3, 0, 0, TAU); c.fill();
+        }
+        c.restore();
+      } else if ((k === T.RED || k === T.BLUE) && !R.solid(L, vs, i)) {
+        /* open: the block's emitter frame on the floor, glowing, a faint grid in it (its ghost hovers over it,
+           floorRaised) */
+        const rgb = LOOK[k].glow, p = cs * 0.1, w = cs - 2 * p;
+        c.save(); atDepth(c, 1);
+        c.fillStyle = "rgba(" + rgb + ",.14)"; rr(c, X + p, Y + p, w, w, cs * 0.06); c.fill();
+        c.strokeStyle = "rgba(" + rgb + ",.4)"; c.lineWidth = Math.max(0.6, cs * 0.014); c.beginPath();
+        for (const f of [1 / 3, 2 / 3]) { c.moveTo(X + p + w * f, Y + p); c.lineTo(X + p + w * f, Y + p + w); c.moveTo(X + p, Y + p + w * f); c.lineTo(X + p + w, Y + p + w * f); }
+        c.stroke();
+        c.strokeStyle = k === T.RED ? COL.red : COL.blue; c.lineWidth = Math.max(1, cs * 0.035); rr(c, X + p, Y + p, w, w, cs * 0.06); c.stroke();
+        c.restore();
+      } else if (k === T.CRUMBLE && !R.solid(L, vs, i)) {
+        /* collapsed: a dusty patch, and the rubble's shadows */
+        c.save(); atDepth(c, 1);
+        const g = c.createRadialGradient(x, y, 0, x, y, cs * 0.46);
+        g.addColorStop(0, "rgba(" + CRUMBLE_LOOK.dust + ",.5)"); g.addColorStop(0.6, "rgba(" + CRUMBLE_LOOK.dust + ",.22)"); g.addColorStop(1, "rgba(" + CRUMBLE_LOOK.dust + ",0)");
+        c.fillStyle = g; c.fillRect(X, Y, cs, cs); c.restore();
+        for (const b of rubble(i)) castShadow(c, b, 1, [[0.015, 0.03, "rgba(40,50,20,.4)"]]);
+      } else if (k === T.PORTAL) {
+        const r = OB.portal.ro * cs; castShadow(c, { x0: x - r, y0: y - r, x1: x + r, y1: y + r, r: r }, 1, FOOT_SHADOW);
+      } else if (k === T.SWITCH) {
+        const r = OB.swtch.r * cs; castShadow(c, { x0: x - r, y0: y - r, x1: x + r, y1: y + r, r: r }, 1, FOOT_SHADOW);
+      } else if (k === T.GOO) {
+        castShadow(c, { x0: x - cs * 0.36, y0: y - cs * 0.32, x1: x + cs * 0.36, y1: y + cs * 0.36, r: cs * 0.32 }, 1, [[0.01, 0.04, "rgba(4,60,20,.45)"]]);
+      }
+    }
+    /* the rubble of a collapsed block: a few chunks (grid boxes with their heights), back to front */
+    function rubble(i) {
+      const r = seeded(i * 31 + 7), cs = V.cs, x = cx(i), y = cy(i), out = [];
+      for (let j = 0; j < 11; j++) {
+        const a = r() * TAU, k = Math.sqrt(r()) * 0.34, u = Math.cos(a) * k, v = Math.sin(a) * k, w = cs * (0.09 + r() * 0.1), d = cs * (0.08 + r() * 0.08);
+        out.push({ x0: x + u * cs - w / 2, y0: y + v * cs - d / 2, x1: x + u * cs + w / 2, y1: y + v * cs + d / 2, r: cs * 0.018, h: (0.06 + r() * 0.1) * (1.6 - k * 2.2) });
+      }
+      return out.sort(function (a, b) { return a.y1 - b.y1; });
+    }
+    /* a little block standing on the floor: a chunk of rubble or a pebble (b with its height h, in depth) */
+    function chunk(c, b, M) {
+      const z0 = 1 - b.h, e = Math.max(0.5, V.cs * 0.014);
+      extrudeRR(c, b, z0, 1, M);
+      c.save(); atDepth(c, z0);
+      c.fillStyle = lGrad(c, b.x0, b.y0, b.x1, b.y1, M.top); rr(c, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, b.r); c.fill();
+      edges(c, b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, b.r, e, M.edge, M.seam);
+      c.restore();
+    }
+    /* standing on the floor of cell i, or hovering in it (inside the floor's footprint) */
+    function floorRaised(c, i) {
+      const L = V.L, vs = V.vs, k = L.kind[i], cs = V.cs, x = cx(i), y = cy(i), X = x - cs / 2, Y = y - cs / 2;
+      if (k === T.PORTAL) {
+        /* a ring set in the floor: a squat violet-steel rim standing proud of it, its top bevelled, round the
+           vortex's mouth (its swirl is live, portalLive) */
+        const Po = OB.portal, ro = Po.ro * cs, ri = Po.ri * cs, M = PORTAL_LOOK, e = Math.max(0.6, cs * 0.024);
+        cylSide(c, x, y, ro, Po.z, 1, M);
+        c.save(); atDepth(c, Po.z);
+        c.beginPath(); c.arc(x, y, ro, 0, TAU); c.arc(x, y, ri, 0, TAU, true);
+        c.fillStyle = lGrad(c, x - ro, y - ro, x + ro, y + ro, M.top); c.fill();
+        c.lineWidth = e; c.strokeStyle = M.edge; c.beginPath(); c.arc(x, y, ro - e / 2, Math.PI * 0.8, Math.PI * 1.7); c.stroke();
+        c.strokeStyle = M.seam; c.beginPath(); c.arc(x, y, ro - e / 2, -0.25, Math.PI * 0.7); c.stroke();
+        const g = c.createRadialGradient(x, y, 0, x, y, ri);
+        for (const s of M.vortex) g.addColorStop(s[0], s[1]);
+        c.fillStyle = g; c.beginPath(); c.arc(x, y, ri, 0, TAU); c.fill();
+        c.lineWidth = e * 1.3; c.strokeStyle = "rgba(30,10,60,.7)"; c.beginPath(); c.arc(x, y, ri, Math.PI * 0.85, Math.PI * 1.9); c.stroke();
+        c.lineWidth = e; c.strokeStyle = M.edge; c.beginPath(); c.arc(x, y, ri + e * 0.5, -0.2, Math.PI * 0.8); c.stroke();
+        if (cs >= 22) for (let j = 0; j < 6; j++) { const a = j / 6 * TAU + 0.5, rb = (ro + ri) / 2; bolt(c, x + Math.cos(a) * rb, y + Math.sin(a) * rb, cs * 0.018, M); }
+        c.restore();
+      } else if (k === T.SWITCH) {
+        /* a round plinth standing on the floor, a steel rim round a dark socket the button sits in (switchLive), a
+           ring in the colour it will switch to */
+        const Sw = OB.swtch, r = Sw.r * cs, rs = Sw.socket * cs, e = Math.max(0.6, cs * 0.024);
+        cylSide(c, x, y, r, Sw.z, 1, STEEL);
+        c.save(); atDepth(c, Sw.z);
+        c.beginPath(); c.arc(x, y, r, 0, TAU); c.fillStyle = lGrad(c, x - r, y - r, x + r, y + r, STEEL.top); c.fill();
+        c.lineWidth = e; c.strokeStyle = STEEL.edge; c.beginPath(); c.arc(x, y, r - e / 2, Math.PI * 0.8, Math.PI * 1.7); c.stroke();
+        c.strokeStyle = STEEL.seam; c.beginPath(); c.arc(x, y, r - e / 2, -0.25, Math.PI * 0.7); c.stroke();
+        c.strokeStyle = vs.sw ? COL.red : COL.blue; c.lineWidth = Math.max(1, cs * 0.035); c.beginPath(); c.arc(x, y, (r + rs) / 2, 0, TAU); c.stroke();
+        c.fillStyle = STEEL.dark; c.beginPath(); c.arc(x, y, rs, 0, TAU); c.fill();
+        c.lineWidth = e; c.strokeStyle = STEEL.edge; c.beginPath(); c.arc(x, y, rs + e * 0.5, -0.2, Math.PI * 0.8); c.stroke();
+        c.restore();
+      } else if (k === T.GOO) {
+        /* a glossy puddle with some thickness: its side darker, its top lit from the top left with a dark rim and
+           a wet highlight. It spreads out to the walls round it (and up them: gooCoat, staticTops) */
+        const pts = gooShape(i), z = OB.goo.z;
+        for (const zz of [1, (1 + z) / 2]) { c.save(); atDepth(c, zz); c.fillStyle = GOO_LOOK.side; pathOf(c, pts, true); c.fill(); c.restore(); }
+        c.save(); atDepth(c, z);
+        const g = c.createRadialGradient(x - cs * 0.14, y - cs * 0.16, 0, x, y, cs * 0.55);
+        for (const s of GOO_LOOK.top) g.addColorStop(s[0], s[1]);
+        c.fillStyle = g; pathOf(c, pts, true); c.fill();
+        c.strokeStyle = GOO_LOOK.rim; c.lineWidth = Math.max(0.6, cs * 0.018); c.stroke();
+        c.fillStyle = GOO_LOOK.spec; c.beginPath(); c.ellipse(x - cs * 0.13, y - cs * 0.12, cs * 0.09, cs * 0.045, -0.5, 0, TAU); c.fill();
+        c.restore();
+      } else if (k === T.NULL) {
+        /* the damping field over the plate: a faint sheet of it at the stickman's depth, hatched, joined to the
+           plate by faint edges (its shimmer is live, nullLive) */
+        const z = OB.nul.z, ins = function (d) { const n = L.nb[i * 4 + d]; return n >= 0 && L.kind[n] === T.NULL ? 0 : cs * 0.07; };
+        const x0 = X + ins(3), y0 = Y + ins(0), x1 = X + cs - ins(1), y1 = Y + cs - ins(2), rgb = NULL_LOOK.field;
+        c.strokeStyle = "rgba(" + rgb + ",.35)"; c.lineWidth = Math.max(0.6, cs * 0.012); c.beginPath();
+        for (const p of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]) seg(c, proj(p[0], p[1], 1), proj(p[0], p[1], z));
+        c.stroke();
+        c.save(); atDepth(c, z);
+        c.fillStyle = "rgba(" + rgb + ",.24)"; c.fillRect(x0, y0, x1 - x0, y1 - y0);
+        c.save(); c.beginPath(); c.rect(x0, y0, x1 - x0, y1 - y0); c.clip();
+        c.strokeStyle = NULL_LOOK.hatch; c.lineWidth = Math.max(0.8, cs * 0.035); c.beginPath();
+        for (let s = -cs; s < cs * 2; s += cs * 0.2) { c.moveTo(X + s, Y); c.lineTo(X + s - cs, Y + cs); }
+        c.stroke(); c.restore();
+        c.strokeStyle = NULL_LOOK.sheet; c.lineWidth = Math.max(0.8, cs * 0.024); c.setLineDash([cs * 0.07, cs * 0.05]); c.strokeRect(x0, y0, x1 - x0, y1 - y0); c.setLineDash([]);
+        c.restore();
+      } else if ((k === T.RED || k === T.BLUE) && !R.solid(L, vs, i)) {
+        /* open: a ghost of the block hovering at the stickman's depth, dashed, joined to its frame on the floor */
+        const p = cs * 0.12, z = STAND, col = k === T.RED ? COL.red : COL.blue, rgb = LOOK[k].glow;
+        c.strokeStyle = "rgba(" + rgb + ",.35)"; c.lineWidth = Math.max(0.6, cs * 0.014); c.beginPath();
+        for (const q of [[X + p, Y + p], [X + cs - p, Y + p], [X + cs - p, Y + cs - p], [X + p, Y + cs - p]]) seg(c, proj(q[0], q[1], 1), proj(q[0], q[1], z));
+        c.stroke();
+        c.save(); atDepth(c, z);
+        c.strokeStyle = col; c.globalAlpha = 0.7; c.lineWidth = Math.max(1, cs * 0.03); c.setLineDash([cs * 0.08, cs * 0.06]);
+        rr(c, X + p, Y + p, cs - 2 * p, cs - 2 * p, cs * 0.07); c.stroke(); c.setLineDash([]);
+        c.restore();
+      } else if (k === T.CRUMBLE) {
+        if (!R.solid(L, vs, i)) for (const b of rubble(i)) chunk(c, b, CRUMBLE_LOOK);
+        else {
+          /* intact: a few loose pebbles at its foot, on the floor round it */
+          const r = seeded(i * 17 + 3);
+          for (let d = 0; d < 4; d++) {
+            if (!opn(L.nb[i * 4 + d])) continue;
+            const px = -DY[d], py = DX[d];
+            for (let j = 0; j < 2; j++) {
+              const s = (r() - 0.5) * 0.7, o = 0.56 + r() * 0.1, w = cs * (0.04 + r() * 0.035), bx = x + DX[d] * o * cs + px * s * cs, by = y + DY[d] * o * cs + py * s * cs;
+              const b = { x0: bx - w / 2, y0: by - w * 0.4, x1: bx + w / 2, y1: by + w * 0.4, r: w * 0.2, h: 0.04 + r() * 0.04 };
+              castShadow(c, b, 1, [[0.012, 0.02, "rgba(40,50,20,.4)"]]); chunk(c, b, CRUMBLE_LOOK);
+            }
+          }
+        }
+      }
+    }
+    /* goo's outline on the grid: wobbly, and spreading out to the walls beside it */
+    function gooShape(i) {
+      const L = V.L, cs = V.cs, x = cx(i), y = cy(i), r = seeded(i * 3 + 1), s1 = r() * 6, s2 = r() * 6, pts = [], walls = [];
+      for (let d = 0; d < 4; d++) if (!opn(L.nb[i * 4 + d])) walls.push(angOf(d));
+      for (let j = 0; j < 28; j++) {
+        const a = j / 28 * TAU;
+        let rad = cs * (0.33 + 0.05 * Math.sin(3 * a + s1) + 0.03 * Math.sin(5 * a + s2));
+        for (const w of walls) { const k = Math.pow(Math.max(0, Math.cos(a - w)), 3); rad += k * (cs * 0.6 - rad); }
+        pts.push([x + Math.cos(a) * rad, y + Math.sin(a) * rad]);
+      }
+      return pts;
+    }
+    /* the spikes: three-sided steel pyramids jutting from every side of a spike block that faces open floor, in two
+       rows down the face, each facet toned by its normal against the light, each with a small shadow on the floor.
+       Drawn deepest first, so nearer ones (higher up the face) cover them */
+    function spikes(c) {
+      const L = V.L, cs = V.cs, Sp = OB.spike, list = [];
+      for (let i = 0; i < L.N; i++) {
+        if (L.kind[i] !== T.SPIKE) continue;
+        for (let d = 0; d < 4; d++) {
+          if (!opn(L.nb[i * 4 + d])) continue;
+          const ex = cx(i) + DX[d] * cs / 2, ey = cy(i) + DY[d] * cs / 2, px = -DY[d], py = DX[d];
+          for (const z of Sp.rows) for (const a of [-1 / 3, 0, 1 / 3]) list.push({ x: ex + px * a * cs, y: ey + py * a * cs, z: z, d: d, px: px, py: py });
+        }
+      }
+      if (!list.length) return;
+      list.sort(function (a, b) { return b.z - a.z; });
+      const hw = cs / 6 * 0.86, len = Sp.len * cs, hz = Sp.half;
+      /* the shadows first, on the floor, to the bottom right, further for the higher ones */
+      c.save(); clipDeep(c); c.fillStyle = "rgba(46,30,16,.13)";
+      for (const s of list) {
+        const o = cs * (0.03 + (1 - s.z) * 0.07), tip = proj(s.x + DX[s.d] * len + o, s.y + DY[s.d] * len + o, 1);
+        const a = proj(s.x - s.px * hw + o * 0.6, s.y - s.py * hw + o * 0.6, 1), b = proj(s.x + s.px * hw + o * 0.6, s.y + s.py * hw + o * 0.6, 1);
+        c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(tip[0], tip[1]); c.lineTo(b[0], b[1]); c.closePath(); c.fill();
+      }
+      c.restore();
+      c.lineJoin = "round"; c.strokeStyle = "rgba(60,26,4,.55)"; c.lineWidth = Math.max(0.5, cs * 0.01);
+      for (const s of list) {
+        const A = [s.x + DX[s.d] * len, s.y + DY[s.d] * len, s.z], ctr = [s.x, s.y, s.z];
+        const B = [[s.x - s.px * hw, s.y - s.py * hw, s.z - hz], [s.x + s.px * hw, s.y + s.py * hw, s.z - hz], [s.x + s.px * hw, s.y + s.py * hw, s.z + hz], [s.x - s.px * hw, s.y - s.py * hw, s.z + hz]];
+        for (let j = 0; j < 4; j++) {
+          const tri = [A, B[j], B[(j + 1) % 4]], f = facetN(tri, ctr);
+          if (!sees(f.n, f.x, f.y, f.z)) continue;
+          poly(c, projAll(tri)); c.fillStyle = facetTone(SPIKE_LOOK.spike, f.n); c.fill(); c.stroke();
+        }
+      }
+    }
+
+    /* ---------- live parts ---------- */
     function laserDir(L, i) {
       const k = L.kind[i], same = function (d) { const n = L.nb[i * 4 + d]; return n >= 0 && L.kind[n] === k; };
       if (same(1) || same(3)) return 1;
@@ -1065,8 +1690,411 @@ const RENDER = (function () {
       const sol = function (d) { const n = L.nb[i * 4 + d]; return n < 0 || R.solid(L, V.vs, n); };
       return sol(1) && sol(3) ? 1 : sol(0) && sol(2) ? 0 : 1;
     }
+    /* a laser cell: across it (hz) or down it, its two ends (first the left or top one); where an end meets a wall,
+       an emitter's housing stands against it (box, on the grid) and the beam starts at its face */
+    function laserGeo(i) {
+      const L = V.L, cs = V.cs, x = cx(i), y = cy(i), hz = laserDir(L, i), H = OB.housing, ends = [];
+      for (const d of hz ? [3, 1] : [0, 2]) {
+        const n = L.nb[i * 4 + d], ex = x + DX[d] * cs / 2, ey = y + DY[d] * cs / 2;
+        if (n >= 0 && !R.solid(L, V.vs, n)) { ends.push({ d: d, x: ex, y: ey, box: null }); continue; }
+        const t = H.thick * cs, l = H.len * cs / 2, fx = ex - DX[d] * t, fy = ey - DY[d] * t;
+        ends.push({ d: d, x: fx, y: fy, box: { x0: DX[d] ? Math.min(ex, fx) : x - l, y0: DY[d] ? Math.min(ey, fy) : y - l, x1: DX[d] ? Math.max(ex, fx) : x + l, y1: DY[d] ? Math.max(ey, fy) : y + l, r: cs * 0.03 } });
+      }
+      return { x: x, y: y, hz: hz, ends: ends };
+    }
+    /* an emitter's housing: a raised gunmetal box standing on the floor against the wall, its lens (dark glass in a
+       black ring) in the face towards the beam at the beam's height, a seam round it, a vent on its top */
+    function housing(c, e, rgb) {
+      const b = e.box, H = OB.housing, cs = V.cs, M = STEEL, d = e.d, lw = Math.max(0.6, cs * 0.014), z0 = H.top;
+      c.save(); clipDeep(c); castShadow(c, b, 1, FOOT_SHADOW); c.restore();
+      extrudeRR(c, b, z0, 1, M, function (q, nx, ny) {
+        const m = subFace(q, 0, 1, 0.66, 0.66);
+        c.strokeStyle = M.seam; c.lineWidth = lw; c.beginPath(); seg(c, m[0], m[1]); c.stroke();
+        if (nx !== -DX[d] || ny !== -DY[d]) return;
+        const v = (OB.housing.beam - z0) / (1 - z0), o = fpt(q, 0.5, v), u = [q[1][0] - q[0][0], q[1][1] - q[0][1]], w = [q[3][0] - q[0][0], q[3][1] - q[0][1]];
+        const lu = Math.hypot(u[0], u[1]) || 1, lv = Math.hypot(w[0], w[1]) || 1, r = Math.min(cs * 0.085, lv * 0.2 / (1 - z0) * 1.6);
+        c.save(); c.transform(u[0] / lu, u[1] / lu, w[0] / lv, w[1] / lv, o[0], o[1]);
+        c.fillStyle = "#14181e"; c.beginPath(); c.arc(0, 0, r, 0, TAU); c.fill();
+        const g = c.createRadialGradient(-r * 0.2, -r * 0.2, 0, 0, 0, r * 0.75);
+        g.addColorStop(0, "rgba(" + rgb + ",.95)"); g.addColorStop(1, "rgba(60,8,24,.95)");
+        c.fillStyle = g; c.beginPath(); c.arc(0, 0, r * 0.68, 0, TAU); c.fill();
+        c.fillStyle = "rgba(255,255,255,.7)"; c.beginPath(); c.arc(-r * 0.25, -r * 0.25, r * 0.16, 0, TAU); c.fill();
+        c.restore();
+      });
+      c.save(); atDepth(c, z0);
+      const w = b.x1 - b.x0, h = b.y1 - b.y0, e2 = Math.max(0.5, cs * 0.018);
+      c.fillStyle = lGrad(c, b.x0, b.y0, b.x1, b.y1, M.top); rr(c, b.x0, b.y0, w, h, b.r); c.fill();
+      edges(c, b.x0, b.y0, w, h, b.r, e2, M.edge, M.seam);
+      const vx = (b.x0 + b.x1) / 2, vy = (b.y0 + b.y1) / 2, long = w > h;
+      for (const o of [-0.22, 0.22]) {
+        const ax = long ? vx + o * w - w * 0.1 : vx, ay = long ? vy : vy + o * h - h * 0.1, bx = long ? vx + o * w + w * 0.1 : vx, by = long ? vy : vy + o * h + h * 0.1;
+        groove(c, [[ax, ay], [bx, by]], Math.max(0.6, cs * 0.016), M.seam, M.edge);
+      }
+      c.restore();
+    }
+    /* the beam's still art (cached per cell): the light it pools on the floor beneath it, and the beam itself hanging
+       in the air between the walls (OB.housing.beam), a coloured falloff round a white-hot core */
+    function beamArt(c, G, rgb, col) {
+      const cs = V.cs, A = G.ends[0], B = G.ends[1], s = depthScale(V, OB.housing.beam), hw = cs * 0.34;
+      c.save(); clipDeep(c); atDepth(c, 1);
+      const st = [[0, "rgba(" + rgb + ",0)"], [0.5, "rgba(" + rgb + ",.3)"], [1, "rgba(" + rgb + ",0)"]];
+      c.fillStyle = G.hz ? lGrad(c, 0, G.y - hw, 0, G.y + hw, st) : lGrad(c, G.x - hw, 0, G.x + hw, 0, st);
+      G.hz ? c.fillRect(A.x, G.y - hw, B.x - A.x, 2 * hw) : c.fillRect(G.x - hw, A.y, 2 * hw, B.y - A.y);
+      c.restore();
+      const a = proj(A.x, A.y, OB.housing.beam), b = proj(B.x, B.y, OB.housing.beam);
+      c.lineCap = "butt";
+      for (const k of [[0.38, "rgba(" + rgb + ",.16)", 3], [0.2, "rgba(" + rgb + ",.38)", 2.5], [0.12, col, 2], [0.045, "#FFF5F7", 1]]) {
+        c.strokeStyle = k[1]; c.lineWidth = Math.max(k[2], cs * k[0] * s); c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke();
+      }
+    }
+    /* a laser or pulse laser: the beam (on: shimmering, a fleck of light running along it; a pulse laser off: a
+       faint dotted ghost of it), then the emitters (cached), their lenses' light, and on a pulse laser's emitters a
+       lamp, lit for the move it is on, dark with a charging flicker for the move it is off */
+    function laserLive(c, i, t) {
+      const L = V.L, cs = V.cs, pulse = L.kind[i] === T.PULSE, on = !pulse || R.pulseOn(L, i, V.vs.t);
+      const col = pulse ? COL.pulse : COL.laser, rgb = pulse ? "255,61,181" : "255,41,82", G = laserGeo(i), bx = cellBox(i, cs * 0.3);
+      const A = proj(G.ends[0].x, G.ends[0].y, OB.housing.beam), B = proj(G.ends[1].x, G.ends[1].y, OB.housing.beam);
+      if (on) {
+        c.save(); c.globalAlpha = RM ? 1 : 0.88 + 0.12 * Math.sin(t * 23 + i * 1.7) * Math.sin(t * 7.3 + i);
+        cached(c, "beam" + i, bx[0], bx[1], bx[2], bx[3], function (x) { clipFloor(x); beamArt(x, G, rgb, col); });
+        c.restore();
+        if (!RM) {
+          const u = (t * 1.4 + i * 0.37) % 1, l = 0.12, p0 = Math.max(0, u - l), px = A[0] + (B[0] - A[0]) * p0, py = A[1] + (B[1] - A[1]) * p0, qx = A[0] + (B[0] - A[0]) * u, qy = A[1] + (B[1] - A[1]) * u;
+          c.save(); c.globalCompositeOperation = "lighter"; c.strokeStyle = "rgba(255,255,255,.55)"; c.lineCap = "round"; c.lineWidth = cs * 0.05;
+          c.beginPath(); c.moveTo(px, py); c.lineTo(qx, qy); c.stroke(); c.restore();
+        }
+      } else {
+        c.save(); c.strokeStyle = "rgba(" + rgb + ",.9)"; c.lineWidth = Math.max(1.5, cs * 0.045); c.lineCap = "round"; c.setLineDash([cs * 0.04, cs * 0.1]);
+        c.lineDashOffset = RM ? 0 : -t * cs * 0.25; c.beginPath(); c.moveTo(A[0], A[1]); c.lineTo(B[0], B[1]); c.stroke(); c.restore();
+      }
+      cached(c, "lzh" + i, bx[0], bx[1], bx[2], bx[3], function (x) { clipFloor(x); for (const e of G.ends) if (e.box) housing(x, e, rgb); });
+      for (const e of G.ends) {
+        if (!e.box) continue;
+        const p = proj(e.x, e.y, OB.housing.beam), seen = sees([-DX[e.d], -DY[e.d], 0], e.x, e.y, OB.housing.beam);
+        if (on && seen) glow(c, p[0], p[1], cs * 0.17, rgb, 0.85);
+        if (!on && seen) { const f = RM ? 0.5 : 0.5 + 0.5 * Math.sin(t * 17 + e.d * 2.1 + i); glow(c, p[0], p[1], cs * (0.06 + 0.04 * f), rgb, 0.3 + 0.4 * f); }
+        if (pulse) {
+          /* the phase lamp on top of the housing */
+          const b = e.box, q = proj((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, OB.housing.top), r = cs * 0.042;
+          c.fillStyle = "#1a0f17"; c.beginPath(); c.arc(q[0], q[1], r * 1.25, 0, TAU); c.fill();
+          c.fillStyle = on ? col : "#4a2440"; c.beginPath(); c.arc(q[0], q[1], r, 0, TAU); c.fill();
+          c.fillStyle = on ? "rgba(255,240,250,.95)" : "rgba(255,255,255,.25)"; c.beginPath(); c.arc(q[0] - r * 0.3, q[1] - r * 0.3, r * 0.35, 0, TAU); c.fill();
+          if (on) glow(c, q[0], q[1], cs * 0.16, rgb, 0.7);
+        }
+      }
+    }
+    /* the key: gold, like the chest's, hovering at about the stickman's depth, bobbing and slowly turning. It is
+       extruded (its underside and sides darker gold under its top), its top lit along its top left edges whichever
+       way it has turned, and its shadow on the floor shrinks and darkens as it bobs down towards it */
+    let KEYP = null;
+    function keyPath() {
+      if (KEYP) return KEYP;
+      const p = new Path2D();
+      p.arc(-0.17, 0, 0.125, 0, TAU); p.closePath();
+      p.moveTo(-0.115, 0); p.arc(-0.17, 0, 0.055, 0, TAU, true); p.closePath();
+      p.rect(-0.07, -0.034, 0.34, 0.068); p.rect(0.15, 0.02, 0.045, 0.1); p.rect(0.225, 0.02, 0.045, 0.125);
+      return (KEYP = p);
+    }
+    function keyLive(c, i, t) {
+      const cs = V.cs, x = cx(i), y = cy(i), K = OB.key, b = RM ? 0 : Math.sin(t * 2.6 + i), z = K.z + K.bob * b, ang = RM ? -0.5 : -0.5 + t * K.turn;
+      const f = proj(x + cs * 0.05, y + cs * 0.06, 1), P = keyPath();
+      blob(c, f[0], f[1], cs * (0.3 - 0.035 * b), cs * (0.2 - 0.025 * b), 0.3 + 0.08 * b);
+      const at = function (zz) { c.save(); atDepth(c, zz); c.translate(x, y); c.rotate(ang); c.scale(cs * 1.3, cs * 1.3); };
+      for (const k of [[K.thick, "rgb(140,92,0)"], [K.thick * 0.5, "rgb(186,132,0)"]]) { at(z + k[0]); c.fillStyle = k[1]; c.fill(P); c.restore(); }
+      at(z);
+      const ca = Math.cos(-ang), sa = Math.sin(-ang), rot = function (u, v) { return [u * ca - v * sa, u * sa + v * ca]; }, g0 = rot(-0.3, -0.3), g1 = rot(0.3, 0.3);
+      c.fillStyle = lGrad(c, g0[0], g0[1], g1[0], g1[1], CHEST.gold); c.fill(P);
+      c.clip(P);
+      for (const k of [[1, CHEST.goldEdge], [-1, CHEST.goldSeam]]) {
+        const o = rot(k[0] * 0.02, k[0] * 0.02);
+        c.save(); c.translate(o[0], o[1]); c.strokeStyle = k[1]; c.lineWidth = 0.03; c.stroke(P); c.restore();
+      }
+      c.restore();
+    }
+    /* a light shard: a faceted crystal hovering a little above the stickman's depth, its shadow on the floor and a
+       soft glow round it. An elongated octahedron seen from above (the diamond of gemIcon), the multicolour gradient
+       across it, each facet toned by its normal, with a highlight slowly going round it */
+    function gemLive(c, i, t) {
+      const cs = V.cs, x = cx(i), y = cy(i), Gm = OB.gem, b = RM ? 0 : Math.sin(t * 2.2 + i * 1.3), z = Gm.z + Gm.bob * b, w = Gm.w * cs, h = Gm.h * cs, up = Gm.rise;
+      const f = proj(x + cs * 0.05, y + cs * 0.06, 1), g = proj(x, y, z);
+      blob(c, f[0], f[1], cs * 0.22, cs * 0.15, 0.26 + 0.06 * b);
+      glow(c, f[0] - cs * 0.05, f[1] - cs * 0.06, cs * 0.42, "255,238,26", 0.22);
+      glow(c, g[0], g[1], cs * 0.5, "255,238,26", 0.42 + (RM ? 0 : 0.08 * Math.sin(t * 3.1 + i)));
+      const N = [x, y - h, z], E = [x + w, y, z], S = [x, y + h, z], W = [x - w, y, z], Tp = [x, y, z - up], Bt = [x, y, z + up], ctr = [x, y, z];
+      const facets = [[Bt, E, N], [Bt, S, E], [Bt, W, S], [Bt, N, W], [Tp, N, E], [Tp, E, S], [Tp, S, W], [Tp, W, N]];
+      const pw = proj(W[0], W[1], z), pe = proj(E[0], E[1], z), pn = proj(N[0], N[1], z), ps = proj(S[0], S[1], z);
+      const grad = lGrad(c, pw[0], pn[1], pe[0], ps[1], [[0, "#FF9F1A"], [0.5, COL.gem], [1, "#19E3E3"]]);
+      const rotA = RM ? -2.3 : t * 0.9 + i, Lr = [Math.cos(rotA) * 0.6, Math.sin(rotA) * 0.6, 0.8];
+      c.save(); c.lineJoin = "round";
+      c.strokeStyle = "rgba(10,10,16,.6)"; c.lineWidth = Math.max(1, cs * 0.03); pathOf(c, [pn, pe, ps, pw], true); c.stroke();
+      for (const tri of facets) {
+        const fn = facetN(tri, ctr);
+        if (!sees(fn.n, fn.x, fn.y, fn.z)) continue;
+        const q = projAll(tri), l = Math.hypot(fn.n[0], fn.n[1], fn.n[2]) || 1, nn = [fn.n[0] / l, fn.n[1] / l, fn.n[2] / l];
+        const d = nn[0] * LIGHT[0] + nn[1] * LIGHT[1] + nn[2] * LIGHT[2], sp = Math.pow(Math.max(0, nn[0] * Lr[0] + nn[1] * Lr[1] + nn[2] * Lr[2]), 6);
+        poly(c, q); c.fillStyle = grad; c.fill();
+        c.fillStyle = d > 0.35 ? "rgba(255,255,255," + Math.min(0.5, (d - 0.35) * 0.9) + ")" : "rgba(40,24,0," + Math.min(0.5, (0.35 - d) * 0.6) + ")"; c.fill();
+        if (sp > 0.02) { c.fillStyle = "rgba(255,255,255," + 0.75 * sp + ")"; c.fill(); }
+      }
+      c.strokeStyle = "rgba(255,255,255,.55)"; c.lineWidth = Math.max(0.5, cs * 0.01); c.beginPath();
+      const pt = proj(Tp[0], Tp[1], Tp[2]); for (const p of [pn, pe, ps, pw]) seg(c, pt, p); c.stroke();
+      c.restore();
+    }
+    /* the saw: a thick steel disc spinning flat on an arbor that rises out of its slot, seen from above: its edge,
+       hooked steel teeth (blurred by the spin), a painted face bevelled to its rim, slots in the face turning with it,
+       the hub and its bolt; a shadow on the floor, and now and then a spark flicked off its teeth */
+    function sawLive(c, x, y, t) {
+      const cs = V.cs, Sw = OB.saw, z = Sw.z, r = Sw.r * cs, rot = RM ? 0.3 : t * Sw.spin, s = depthScale(V, z), p = proj(x, y, z), f = proj(x, y, 1);
+      blob(c, f[0] + cs * 0.07, f[1] + cs * 0.08, r * 1.05, r * 0.8, 0.36);
+      cylSide(c, x, y, cs * 0.05, z + Sw.thick, 1, STEEL);
+      cylSide(c, x, y, r * 0.86, z, z + Sw.thick, STEEL);
+      c.save(); c.translate(p[0], p[1]); c.scale(s, s);
+      const n = Sw.teeth, teeth = function (a0) {
+        c.beginPath();
+        for (let j = 0; j < n; j++) {
+          const a = a0 + j / n * TAU, st = TAU / n;
+          c.lineTo(Math.cos(a) * r * 0.8, Math.sin(a) * r * 0.8); c.lineTo(Math.cos(a + st * 0.62) * r, Math.sin(a + st * 0.62) * r); c.lineTo(Math.cos(a + st * 0.7) * r * 0.86, Math.sin(a + st * 0.7) * r * 0.86);
+        }
+        c.closePath();
+      };
+      const steel = lGrad(c, -r, -r, r, r, STEEL.top);
+      if (!RM) {
+        c.fillStyle = "rgba(150,160,174,.35)"; c.beginPath(); c.arc(0, 0, r * 0.97, 0, TAU); c.fill();
+        for (const k of [[-0.16, 0.25], [-0.08, 0.45]]) { c.globalAlpha = k[1]; c.fillStyle = steel; teeth(rot + k[0]); c.fill(); }
+        c.globalAlpha = 1;
+      }
+      c.fillStyle = steel; teeth(rot); c.fill(); c.strokeStyle = "rgba(30,36,46,.55)"; c.lineWidth = Math.max(0.5, cs * 0.01); c.stroke();
+      c.fillStyle = lGrad(c, -r, -r, r, r, [[0, "#FFB592"], [0.45, COL.saw], [1, "#9A2A0A"]]); c.beginPath(); c.arc(0, 0, r * 0.72, 0, TAU); c.fill();
+      c.lineWidth = r * 0.07; c.strokeStyle = "rgba(255,230,214,.75)"; c.beginPath(); c.arc(0, 0, r * 0.69, Math.PI * 0.8, Math.PI * 1.7); c.stroke();
+      c.strokeStyle = "rgba(70,14,0,.55)"; c.beginPath(); c.arc(0, 0, r * 0.69, -0.25, Math.PI * 0.7); c.stroke();
+      c.save(); c.rotate(rot); c.strokeStyle = "rgba(70,14,0,.6)"; c.lineWidth = r * 0.075; c.lineCap = "round";
+      for (let j = 0; j < 3; j++) { c.beginPath(); c.arc(0, 0, r * 0.45, j * TAU / 3, j * TAU / 3 + 0.9); c.stroke(); }
+      c.restore();
+      c.fillStyle = steel; c.beginPath(); c.arc(0, 0, r * 0.22, 0, TAU); c.fill();
+      c.strokeStyle = "rgba(30,36,46,.6)"; c.lineWidth = Math.max(0.5, cs * 0.012); c.stroke();
+      c.fillStyle = "#2a3039"; c.beginPath(); c.arc(0, 0, r * 0.09, 0, TAU); c.fill();
+      c.fillStyle = "rgba(255,255,255,.8)"; c.beginPath(); c.arc(-r * 0.07, -r * 0.07, r * 0.05, 0, TAU); c.fill();
+      c.restore();
+      if (!RM) {
+        const q = (t * 1.3 + x * 0.013) % 1;
+        if (q < 0.3) {
+          const k = 1 - q / 0.3, a = 0.5 + q, sx = p[0] + Math.cos(a) * r * s, sy = p[1] + Math.sin(a) * r * s;
+          c.save(); c.globalCompositeOperation = "lighter"; c.lineCap = "round"; c.strokeStyle = "rgba(255,214,140," + k + ")"; c.lineWidth = Math.max(1, cs * 0.02);
+          for (const o of [0, 0.5]) { const l = cs * (0.12 + 0.2 * q), dx = -Math.sin(a + o * 0.4), dy = Math.cos(a + o * 0.4); c.beginPath(); c.moveTo(sx, sy); c.lineTo(sx + dx * l, sy + dy * l); c.stroke(); }
+          c.restore();
+        }
+      }
+    }
+    /* the sentry's eye in its socket: a glossy eyeball (its white drawn once, cached) whose iris follows the
+       stickman, a highlight fixed to the light, and armoured lids, a little lowered, that close when it blinks */
+    function eyeLive(c, i, t) {
+      const cs = V.cs, x = cx(i), y = cy(i), rx = cs * 0.29, ry = cs * 0.215, M = EYE_LOOK;
+      cached(c, "eye" + i, x - rx - 2, y - ry - 2, x + rx + 2, y + ry + 2, function (x2) {
+        const g = x2.createRadialGradient(x - rx * 0.3, y - ry * 0.45, 0, x, y, rx * 1.15);
+        for (const s of M.sclera) g.addColorStop(s[0], s[1]);
+        x2.fillStyle = g; x2.beginPath(); x2.ellipse(x, y, rx, ry, 0, 0, TAU); x2.fill();
+      });
+      const f = V.figAt ? V.figAt() : null, fx = f ? f.dx : x, fy = f ? f.dy : y, an = Math.atan2(fy - y, fx - x), dd = Math.min(cs * 0.1, Math.hypot(fx - x, fy - y) * 0.12);
+      const ix = x + Math.cos(an) * dd, iy = y + Math.sin(an) * dd * 0.8, ir = cs * 0.125;
+      c.save(); c.beginPath(); c.ellipse(x, y, rx, ry, 0, 0, TAU); c.clip();
+      const g = c.createRadialGradient(ix - ir * 0.2, iy - ir * 0.25, 0, ix, iy, ir);
+      g.addColorStop(0, "#9BE0FF"); g.addColorStop(0.45, M.iris); g.addColorStop(1, M.irisDark);
+      c.fillStyle = g; c.beginPath(); c.arc(ix, iy, ir, 0, TAU); c.fill();
+      c.strokeStyle = "rgba(4,30,60,.7)"; c.lineWidth = Math.max(0.6, cs * 0.014); c.stroke();
+      c.fillStyle = M.pupil; c.beginPath(); c.arc(ix, iy, ir * 0.45, 0, TAU); c.fill();
+      c.fillStyle = M.spec; c.beginPath(); c.ellipse(x - rx * 0.32, y - ry * 0.38, cs * 0.04, cs * 0.028, -0.4, 0, TAU); c.fill();
+      c.fillStyle = "rgba(255,255,255,.6)"; c.beginPath(); c.arc(ix + ir * 0.35, iy + ir * 0.3, ir * 0.12, 0, TAU); c.fill();
+      /* the lids: blink every few seconds (none with reduced motion) */
+      const q = ((t * 0.45 + i * 0.37) % 4 + 4) % 4, bl = RM || q > 0.2 ? 0 : Math.sin(Math.PI * q / 0.2);
+      const up = y - ry + 2 * ry * (0.14 + 0.36 * bl), lo = y + ry - 2 * ry * (0.07 + 0.43 * bl);
+      const lid = function (yy, edge, s) {
+        c.beginPath(); c.moveTo(x - rx - 1, edge); c.lineTo(x + rx + 1, edge); c.lineTo(x + rx + 1, y); c.quadraticCurveTo(x, 2 * yy - y, x - rx - 1, y); c.closePath();
+        c.fillStyle = vGrad(c, s < 0 ? y - ry : y, s < 0 ? y : y + ry, M.lid); c.fill();
+        c.strokeStyle = M.lash; c.lineWidth = Math.max(0.8, cs * 0.02); c.beginPath(); c.moveTo(x + rx + 1, y); c.quadraticCurveTo(x, 2 * yy - y, x - rx - 1, y); c.stroke();
+      };
+      lid(up, y - ry - 1, -1); lid(lo, y + ry + 1, 1);
+      c.restore();
+    }
+    /* the sentry's sight: its row and column, cell by cell, tinted (as clearly as the flat tint was), a soft band of
+       light hanging down the middle at the stickman's depth, and a slow brighter sweep running out from the eye */
+    function drawSight(c, t) {
+      const L = V.L, vs = V.vs, cs = V.cs, M = EYE_LOOK;
+      if (!L.eyes.length) return;
+      c.save(); clipFloor(c);
+      for (const e of L.eyes) {
+        for (let d = 0; d < 4; d++) {
+          const run = [];
+          for (let x = L.nb[e * 4 + d]; x >= 0 && !R.solid(L, vs, x); x = L.nb[x * 4 + d]) run.push(x);
+          if (!run.length) continue;
+          c.fillStyle = "rgba(" + M.scan + ",.17)";
+          for (const s of run) c.fillRect(V.ox + (s % L.W) * cs, V.oy + ((s / L.W) | 0) * cs, cs, cs);
+          const x0 = cx(e) + DX[d] * cs / 2, y0 = cy(e) + DY[d] * cs / 2, last = run[run.length - 1], x1 = cx(last) + DX[d] * cs / 2, y1 = cy(last) + DY[d] * cs / 2;
+          const hw = cs * 0.3, hz = DX[d] !== 0, bx = Math.min(x0, x1), by = Math.min(y0, y1);
+          const band = function (a) {
+            return hz ? lGrad(c, 0, y0 - hw, 0, y0 + hw, [[0, "rgba(" + M.scan + ",0)"], [0.5, "rgba(" + M.scan + "," + a + ")"], [1, "rgba(" + M.scan + ",0)"]])
+              : lGrad(c, x0 - hw, 0, x0 + hw, 0, [[0, "rgba(" + M.scan + ",0)"], [0.5, "rgba(" + M.scan + "," + a + ")"], [1, "rgba(" + M.scan + ",0)"]]);
+          };
+          c.save(); atDepth(c, STAND);
+          c.fillStyle = band(0.28);
+          hz ? c.fillRect(bx, y0 - hw, Math.abs(x1 - x0), 2 * hw) : c.fillRect(x0 - hw, by, 2 * hw, Math.abs(y1 - y0));
+          if (!RM) {
+            /* the sweep: a soft-ended pulse of light running out along the band, clipped to it */
+            const n = run.length, u = ((t * 0.9 + e * 0.13) % (n + 1.5)) - 0.5, sx = x0 + DX[d] * u * cs, sy = y0 + DY[d] * u * cs, l = cs * 0.9;
+            c.beginPath(); hz ? c.rect(bx, y0 - hw, Math.abs(x1 - x0), 2 * hw) : c.rect(x0 - hw, by, 2 * hw, Math.abs(y1 - y0)); c.clip();
+            c.globalCompositeOperation = "lighter";
+            c.fillStyle = lGrad(c, sx - DX[d] * l, sy - DY[d] * l, sx, sy, [[0, "rgba(" + M.scan + ",0)"], [0.8, "rgba(" + M.scan + ",.3)"], [1, "rgba(" + M.scan + ",0)"]]);
+            hz ? c.fillRect(Math.min(sx, sx - DX[d] * l), y0 - hw * 0.7, l, hw * 1.4) : c.fillRect(x0 - hw * 0.7, Math.min(sy, sy - DY[d] * l), hw * 1.4, l);
+          }
+          c.restore();
+        }
+      }
+      c.restore();
+    }
+    /* the warded wall's rune circle breathing slowly with light (its glow drawn once, cached; added over its top) */
+    function wardLive(c, i, t) {
+      const cs = V.cs, x = cx(i), y = cy(i), M = WARD_LOOK, a = RM ? 0.55 : 0.4 + 0.3 * (0.5 + 0.5 * Math.sin(t * 1.3 + i * 0.9));
+      c.save(); c.globalCompositeOperation = "lighter"; c.globalAlpha = a;
+      cached(c, "ward" + i, x - cs * 0.55, y - cs * 0.55, x + cs * 0.55, y + cs * 0.55, function (x2) {
+        x2.strokeStyle = "rgba(" + M.rune + ",.9)"; x2.lineWidth = Math.max(1, cs * 0.03);
+        x2.shadowColor = "rgba(" + M.glow + ",1)"; x2.shadowBlur = cs * 0.16 * V.dpr;
+        x2.beginPath(); x2.arc(x, y, cs * 0.3, 0, TAU); x2.stroke();
+        x2.beginPath(); x2.moveTo(x, y - cs * 0.17); x2.lineTo(x + cs * 0.17, y); x2.lineTo(x, y + cs * 0.17); x2.lineTo(x - cs * 0.17, y); x2.closePath(); x2.stroke();
+      });
+      c.restore();
+    }
+    /* the one-way wall's chevrons: light flowing along them, the way they point */
+    function owLive(c, i, t) {
+      const cs = V.cs, x = cx(i), y = cy(i), d = V.L.aux[i];
+      c.save(); c.globalCompositeOperation = "lighter"; c.lineCap = "round"; c.lineJoin = "round"; c.lineWidth = cs * 0.05;
+      for (let j = 0; j < 3; j++) {
+        const ph = ((t * 0.9 - j / 3) % 1 + 1) % 1, a = RM ? 0.55 : 0.2 + 0.8 * Math.pow(1 - ph, 2.5);
+        c.strokeStyle = "rgba(" + OW_LOOK.glow + "," + a + ")"; c.beginPath(); chevron(c, x, y, d, cs, j); c.stroke();
+      }
+      c.restore();
+    }
+    /* the portal's vortex: arms of light swirling in towards its dark middle and motes drifting in along them. Twins
+       share one rotation, so a pair turns as one */
+    function portalLive(c, i, t) {
+      const cs = V.cs, x = cx(i), y = cy(i), Po = OB.portal, ri = Po.ri * cs, aux = V.L.aux[i], ph = (RM ? 0.6 : t * 1.5) * (aux ? -1 : 1);
+      c.save(); atDepth(c, Po.z); c.beginPath(); c.arc(x, y, ri, 0, TAU); c.clip();
+      c.globalCompositeOperation = "lighter"; c.lineCap = "round";
+      for (let j = 0; j < 3; j++) {
+        c.beginPath();
+        for (let s = 0; s <= 10; s++) { const k = s / 10, rr2 = ri * (0.12 + 0.85 * k), a = ph + j * TAU / 3 + k * 2.4 * (aux ? -1 : 1); s ? c.lineTo(x + Math.cos(a) * rr2, y + Math.sin(a) * rr2) : c.moveTo(x + Math.cos(a) * rr2, y + Math.sin(a) * rr2); }
+        c.strokeStyle = "rgba(" + PORTAL_LOOK.swirl + ",.55)"; c.lineWidth = cs * 0.035; c.stroke();
+      }
+      if (!RM) for (let j = 0; j < 5; j++) {
+        const k = ((t * 0.5 + j / 5) % 1), rr2 = ri * (1 - k) * 0.95, a = ph * 1.4 + j * 1.3 + k * 3 * (aux ? -1 : 1);
+        c.fillStyle = "rgba(240,224,255," + (0.9 * Math.sin(Math.PI * k)) + ")"; c.beginPath(); c.arc(x + Math.cos(a) * rr2, y + Math.sin(a) * rr2, cs * 0.022, 0, TAU); c.fill();
+      }
+      c.restore();
+    }
+    /* the switch's button: a dome in the colour of the blocks that are solid now (drawn once per state, cached),
+       sinking into its socket for a moment when the switch fires */
+    function switchLive(c, i) {
+      const cs = V.cs, x = cx(i), y = cy(i), Sw = OB.swtch, r = Sw.dome * cs, z = Sw.z - 0.02, col = V.vs.sw ? COL.blue : COL.red;
+      const u = RM ? 1 : clamp((V.time - V.swT) / Sw.sinkT, 0, 1), sink = Math.sin(Math.PI * u) * Sw.sink, p0 = proj(x, y, z), p1 = proj(x, y, z + sink);
+      c.save(); c.translate(p1[0] - p0[0], p1[1] - p0[1]);
+      cached(c, "dome" + i, p0[0] - r * 1.4, p0[1] - r * 1.4, p0[0] + r * 1.4, p0[1] + r * 1.4, function (x2) {
+        x2.save(); atDepth(x2, z);
+        x2.fillStyle = "rgba(10,14,20,.5)"; x2.beginPath(); x2.arc(x + r * 0.12, y + r * 0.16, r, 0, TAU); x2.fill();
+        const g = x2.createRadialGradient(x - r * 0.35, y - r * 0.4, 0, x, y, r * 1.05);
+        g.addColorStop(0, "#FFFFFF"); g.addColorStop(0.25, col); g.addColorStop(1, "rgba(20,10,30,.95)");
+        x2.fillStyle = col; x2.beginPath(); x2.arc(x, y, r, 0, TAU); x2.fill(); x2.globalAlpha = 0.85; x2.fillStyle = g; x2.fill(); x2.globalAlpha = 1;
+        x2.strokeStyle = "rgba(20,10,30,.6)"; x2.lineWidth = Math.max(0.6, cs * 0.014); x2.stroke();
+        x2.restore();
+      });
+      c.restore();
+    }
+    /* goo, alive: its highlight wobbling, a couple of bubbles slowly swelling and popping */
+    function gooLive(c, i, t) {
+      if (RM) return;
+      const cs = V.cs, x = cx(i), y = cy(i), r = seeded(i * 5 + 2);
+      c.save(); atDepth(c, OB.goo.z);
+      const w = 1 + 0.12 * Math.sin(t * 2.3 + i);
+      c.fillStyle = "rgba(255,255,255,.5)"; c.beginPath(); c.ellipse(x - cs * 0.12, y - cs * 0.11, cs * 0.06 * w, cs * 0.028 / w, -0.5, 0, TAU); c.fill();
+      for (let j = 0; j < 2; j++) {
+        const bx = x + (r() - 0.3) * cs * 0.36, by = y + (r() - 0.35) * cs * 0.32, per = 2.4 + r() * 1.4, k = ((t + r() * per) % per) / per;
+        if (k < 0.85) {
+          const br = cs * 0.05 * smooth(k / 0.85);
+          c.fillStyle = "rgba(10,120,40,.5)"; c.beginPath(); c.arc(bx + br * 0.2, by + br * 0.2, br, 0, TAU); c.fill();
+          c.fillStyle = GOO_LOOK.bubble; c.beginPath(); c.arc(bx, by, br, 0, TAU); c.fill();
+          c.fillStyle = "rgba(255,255,255,.9)"; c.beginPath(); c.arc(bx - br * 0.35, by - br * 0.35, br * 0.3, 0, TAU); c.fill();
+        } else {
+          const q = (k - 0.85) / 0.15;
+          c.strokeStyle = "rgba(214,255,226," + (1 - q) + ")"; c.lineWidth = Math.max(0.6, cs * 0.012); c.beginPath(); c.arc(bx, by, cs * (0.05 + 0.05 * q), 0, TAU); c.stroke();
+        }
+      }
+      c.restore();
+    }
+    /* the null field's shimmer: a faint band of light drifting down through its sheet */
+    function nullLive(c, i, t) {
+      if (RM) return;
+      const cs = V.cs, X = cx(i) - cs / 2, Y = cy(i) - cs / 2, k = ((t * 0.45 + i * 0.29) % 1), yy = Y + cs * (-0.2 + 1.4 * k);
+      c.save(); atDepth(c, OB.nul.z); c.beginPath(); c.rect(X + cs * 0.07, Y + cs * 0.07, cs * 0.86, cs * 0.86); c.clip();
+      c.fillStyle = lGrad(c, 0, yy - cs * 0.12, 0, yy + cs * 0.12, [[0, "rgba(255,255,255,0)"], [0.5, "rgba(255,255,255,.3)"], [1, "rgba(255,255,255,0)"]]);
+      c.fillRect(X, yy - cs * 0.12, cs, cs * 0.24); c.restore();
+    }
+    /* the magnet's field: soft pulses of blue running out along the floor from each of its open sides */
+    function fieldLive(c, i, t) {
+      const L = V.L, cs = V.cs, x = cx(i), y = cy(i), rgb = MAGNET_LOOK.field;
+      c.save(); atDepth(c, OB.field.z); c.lineCap = "round";
+      for (let d = 0; d < 4; d++) {
+        const n = L.nb[i * 4 + d]; if (n < 0 || R.solid(L, V.vs, n)) continue;
+        const ex = x + DX[d] * cs / 2, ey = y + DY[d] * cs / 2, a0 = angOf(d);
+        for (let j = 0; j < 3; j++) {
+          const k = RM ? (j + 1) / 4 : ((t * 0.7 + j / 3) % 1), rad = cs * (0.12 + 0.95 * k), a = RM ? 0.4 : Math.sin(Math.PI * k) * 0.75;
+          c.strokeStyle = "rgba(" + rgb + "," + a * 0.55 + ")"; c.lineWidth = cs * 0.06; c.beginPath(); c.arc(ex, ey, rad, a0 - 0.7, a0 + 0.7); c.stroke();
+          c.save(); c.globalCompositeOperation = "lighter"; c.strokeStyle = "rgba(170,196,255," + a * 0.6 + ")"; c.lineWidth = cs * 0.02; c.stroke(); c.restore();
+        }
+      }
+      c.restore();
+    }
+    /* below the trail (see "the obstacles") */
+    function drawUnder(c, t) {
+      const L = V.L;
+      c.save(); clipFloor(c);
+      for (let i = 0; i < L.N; i++) {
+        const k = L.kind[i];
+        if (k === T.PORTAL) portalLive(c, i, t);
+        else if (k === T.SWITCH) switchLive(c, i);
+        else if (k === T.GOO) gooLive(c, i, t);
+        else if (k === T.NULL) nullLive(c, i, t);
+        else if (k === T.MAGNET) fieldLive(c, i, t);
+      }
+      c.restore();
+    }
+    /* over the trail: what stands at or above the stickman's depth, back to front, then the blocks' live tops and the
+       chest */
+    function drawOver(c, t) {
+      const L = V.L, vs = V.vs;
+      c.save(); clipFloor(c);
+      for (let i = 0; i < L.N; i++) {
+        const k = L.kind[i];
+        if (k === T.LASER || k === T.PULSE) laserLive(c, i, t);
+        else if (k === T.KEY && !vs.key) keyLive(c, i, t);
+        else if (k === T.GEM && !(vs.gems >>> L.gemIdx[i] & 1)) gemLive(c, i, t);
+      }
+      for (let s = 0; s < L.saws.length; s++) {
+        let px, py;
+        if (V.sawShow) {
+          const a = V.sawShow.from[s], b = V.sawShow.to[s], u = V.sawShow.u;
+          px = cx(a) + (cx(b) - cx(a)) * u; py = cy(a) + (cy(b) - cy(a)) * u;
+        } else { const p = R.sawPos(L, L.saws[s], vs.t); px = cx(p); py = cy(p); }
+        sawLive(c, px, py, t);
+      }
+      c.restore();
+      for (let i = 0; i < L.N; i++) {
+        const k = L.kind[i];
+        if (k === T.EYE) eyeLive(c, i, t);
+        else if (k === T.WARD) wardLive(c, i, t);
+        else if (k === T.OW) owLive(c, i, t);
+        else if (k === T.CHEST) drawChest(c, i, R.chestOpen(L, vs), V.won, L.gems.length - R.popcount(vs.gems), t);
+      }
+    }
     function drawDynamic(c, t) {
-      const L = V.L, vs = V.vs, cs = V.cs, ox = V.ox, oy = V.oy, m = cs / 2;
+      const L = V.L, vs = V.vs, cs = V.cs, ox = V.ox, oy = V.oy;
+      drawUnder(c, t);
       /* the trail: every painted cell (and the joins between neighbours) in one path, filled once. It lies where the
          stickman runs, at its depth halfway down the walls (STAND, see drawFig), so it is seen through the floor's
          footprint only, never over a wall's top */
@@ -1096,107 +2124,8 @@ const RENDER = (function () {
       }
       if (anyTrail) c.fill("nonzero");
       c.restore();
-      /* sentry sight */
-      if (L.eyes.length) {
-        c.fillStyle = "rgba(31,168,255,.16)";
-        for (const e of L.eyes) for (const s of R.sight(L, vs, e)) c.fillRect(ox + (s % L.W) * cs, oy + ((s / L.W) | 0) * cs, cs, cs);
-      }
-      for (let i = 0; i < L.N; i++) {
-        const k = L.kind[i]; if (k === T.PATH || k === T.WALL) continue;
-        const x = ox + (i % L.W) * cs, y = oy + ((i / L.W) | 0) * cs;
-        if (k === T.LASER || k === T.PULSE) {
-          const on = k === T.LASER || R.pulseOn(L, i, vs.t), col = k === T.LASER ? COL.laser : COL.pulse, hz = laserDir(L, i);
-          c.lineCap = "round";
-          if (on) {
-            const fl = 0.75 + 0.25 * Math.sin(t * 30 + i);
-            c.strokeStyle = col; c.globalAlpha = 0.25 * fl; c.lineWidth = cs * 0.34;
-            c.beginPath(); hz ? (c.moveTo(x, y + m), c.lineTo(x + cs, y + m)) : (c.moveTo(x + m, y), c.lineTo(x + m, y + cs)); c.stroke();
-            c.globalAlpha = 1; c.lineWidth = cs * 0.1; c.stroke();
-            c.strokeStyle = "#fff"; c.lineWidth = cs * 0.035; c.stroke();
-          } else {
-            c.strokeStyle = col; c.globalAlpha = 0.55; c.lineWidth = Math.max(1, cs * 0.04); c.setLineDash([cs * 0.07, cs * 0.09]);
-            c.beginPath(); hz ? (c.moveTo(x, y + m), c.lineTo(x + cs, y + m)) : (c.moveTo(x + m, y), c.lineTo(x + m, y + cs)); c.stroke();
-            c.setLineDash([]); c.globalAlpha = 1;
-          }
-          /* emitters where the beam meets a wall */
-          const ends = hz ? [1, 3] : [0, 2];
-          for (const d of ends) {
-            const n = L.nb[i * 4 + d];
-            if (n < 0 || R.solid(L, vs, n)) {
-              c.fillStyle = col;
-              const ex = x + m + DX[d] * m, ey = y + m + DY[d] * m;
-              rr(c, ex - (hz ? cs * 0.07 : cs * 0.17), ey - (hz ? cs * 0.17 : cs * 0.07), hz ? cs * 0.14 : cs * 0.34, hz ? cs * 0.34 : cs * 0.14, cs * 0.04); c.fill();
-            }
-          }
-          if (k === T.PULSE) {
-            /* a little dot shows its phase: filled when it will be on for the next move */
-            c.fillStyle = on ? col : "rgba(255,61,181,.35)";
-          }
-        } else if (k === T.EYE) {
-          const f = V.fig, ex = x + m, ey = y + m, an = Math.atan2(f.y - ey, f.x - ex), d = Math.min(cs * 0.1, Math.hypot(f.x - ex, f.y - ey));
-          const blink = (Math.sin(t * 1.3 + i) > 0.985) ? 0.15 : 1;
-          c.save(); c.beginPath(); c.ellipse(ex, ey, cs * 0.32, cs * 0.22 * blink, 0, 0, TAU); c.clip();
-          c.fillStyle = "#fff"; c.fillRect(x, y, cs, cs);
-          c.fillStyle = COL.eye; c.beginPath(); c.arc(ex + Math.cos(an) * d, ey + Math.sin(an) * d, cs * 0.14, 0, TAU); c.fill();
-          c.fillStyle = COL.ink; c.beginPath(); c.arc(ex + Math.cos(an) * d, ey + Math.sin(an) * d, cs * 0.06, 0, TAU); c.fill();
-          c.restore();
-        } else if (k === T.KEY && !vs.key) {
-          const b = Math.sin(t * 3 + i) * cs * 0.04;
-          c.save(); c.translate(x + m, y + m + b); c.rotate(-0.6);
-          c.strokeStyle = COL.ink; c.lineWidth = cs * 0.1; c.lineCap = "round"; c.lineJoin = "round";
-          const drawKey = function () { c.beginPath(); c.arc(-cs * 0.14, 0, cs * 0.1, 0, TAU); c.moveTo(-cs * 0.04, 0); c.lineTo(cs * 0.24, 0); c.moveTo(cs * 0.16, 0); c.lineTo(cs * 0.16, cs * 0.08); c.moveTo(cs * 0.24, 0); c.lineTo(cs * 0.24, cs * 0.1); c.stroke(); };
-          drawKey(); c.strokeStyle = COL.key; c.lineWidth = cs * 0.055; drawKey();
-          c.restore();
-        } else if (k === T.SWITCH) {
-          const col = vs.sw ? COL.blue : COL.red;
-          c.fillStyle = COL.ink; c.beginPath(); c.arc(x + m, y + m, cs * 0.3, 0, TAU); c.fill();
-          c.fillStyle = col; c.beginPath(); c.arc(x + m, y + m, cs * 0.21, 0, TAU); c.fill();
-          c.fillStyle = vs.sw ? COL.red : COL.blue; c.beginPath(); c.arc(x + m, y + m, cs * 0.08, 0, TAU); c.fill();
-        } else if (k === T.PORTAL) {
-          c.lineWidth = cs * 0.07; c.lineCap = "round";
-          for (let r = 0; r < 3; r++) {
-            c.strokeStyle = r === 1 ? COL.ink : COL.portal;
-            c.beginPath(); c.arc(x + m, y + m, cs * (0.33 - r * 0.09), t * (r % 2 ? -3 : 2.4) + r, t * (r % 2 ? -3 : 2.4) + r + 4.2); c.stroke();
-          }
-        } else if (k === T.GEM && !(vs.gems >>> L.gemIdx[i] & 1)) {
-          const b = Math.sin(t * 2.5 + i) * cs * 0.035, s = cs * 0.27;
-          c.fillStyle = "rgba(255,238,26,.28)"; c.beginPath(); c.arc(x + m, y + m + b, cs * 0.42, 0, TAU); c.fill();
-          c.save(); c.translate(x + m, y + m + b); gemIcon(c, s); c.restore();
-        } else if (k === T.CHEST) {
-          drawChest(c, i, R.chestOpen(L, vs), V.won, L.gems.length - R.popcount(vs.gems), t);
-        } else if (k === T.MAGNET) {
-          /* the field: faint arcs on its open faces */
-          c.strokeStyle = "rgba(61,107,255,.5)"; c.lineWidth = Math.max(1, cs * 0.035);
-          for (let d = 0; d < 4; d++) {
-            const n = L.nb[i * 4 + d]; if (n < 0 || R.solid(L, vs, n)) continue;
-            const ph = (t * 1.6) % 1;
-            for (let r = 0; r < 2; r++) {
-              const rr2 = cs * (0.25 + ((ph + r * 0.5) % 1) * 0.45), a0 = angOf(d) - 0.7, a1 = angOf(d) + 0.7;
-              c.globalAlpha = 1 - ((ph + r * 0.5) % 1); c.beginPath(); c.arc(x + m + DX[d] * m, y + m + DY[d] * m, rr2 * 0.5, a0, a1); c.stroke();
-            }
-            c.globalAlpha = 1;
-          }
-        }
-      }
-      /* saws */
-      for (let s = 0; s < L.saws.length; s++) {
-        let px, py;
-        if (V.sawShow) {
-          const a = V.sawShow.from[s], b = V.sawShow.to[s], u = V.sawShow.u;
-          px = cx(a) + (cx(b) - cx(a)) * u; py = cy(a) + (cy(b) - cy(a)) * u;
-        } else { const p = R.sawPos(L, L.saws[s], vs.t); px = cx(p); py = cy(p); }
-        drawSaw(c, px, py, cs, t);
-      }
-    }
-    function drawSaw(c, x, y, cs, t) {
-      const r = cs * 0.36, n = 10;
-      c.save(); c.translate(x, y); c.rotate(t * 9);
-      c.fillStyle = COL.ink; c.beginPath();
-      for (let i = 0; i < n * 2; i++) { const an = i / (n * 2) * TAU, rr2 = i % 2 ? r * 0.78 : r; c.lineTo(Math.cos(an) * rr2, Math.sin(an) * rr2); }
-      c.closePath(); c.fill();
-      c.fillStyle = COL.saw; c.beginPath(); c.arc(0, 0, r * 0.62, 0, TAU); c.fill();
-      c.fillStyle = COL.ink; c.beginPath(); c.arc(0, 0, r * 0.18, 0, TAU); c.fill();
-      c.restore();
+      drawSight(c, t);
+      drawOver(c, t);
     }
     /* the gem (see T.GEM): an ink diamond and the faceted gradient inside it, s its half height, at the origin */
     function gemIcon(c, s) {
@@ -1238,16 +2167,48 @@ const RENDER = (function () {
       const l = G.lid, O = lidPt(G, th, l.x0, 0, b), U = lidPt(G, th, l.x1, 0, b), W = lidPt(G, th, l.x0, G.ld, b);
       return [(U[0] - O[0]) / G.lw, (U[1] - O[1]) / G.lw, (W[0] - O[0]) / G.ld, (W[1] - O[1]) / G.ld, O[0], O[1]];
     }
+    /* ---------- the shared 3D drawing ----------
+       The chest's craft, used by it and by every obstacle (see "the obstacles" below) */
+    /* seen only through the floor's footprint (at the walls' tops), so the tops in front hide whatever is behind them */
     function clipFloor(c) { if (V.floorPath) { c.translate(V.ox, V.oy); c.clip(V.floorPath); c.translate(-V.ox, -V.oy); } }
+    /* only where the floor itself is seen, deep down: for what lies flat on the floor (a shadow, a puddle, a plate), so
+       it never lands on a wall's face */
+    function clipDeep(c) {
+      if (!V.floorPath) return;
+      const s = depthScale(V, 1);
+      c.translate(V.vpx + (V.ox - V.vpx) * s, V.vpy + (V.oy - V.vpy) * s); c.scale(s, s); c.clip(V.floorPath);
+      c.scale(1 / s, 1 / s); c.translate(-(V.vpx + (V.ox - V.vpx) * s), -(V.vpy + (V.oy - V.vpy) * s));
+    }
+    /* draws what follows flat at depth z: a uniform scale about the vanishing point (see proj), so a shape drawn on the
+       grid lands where it is seen that far down */
+    function atDepth(c, z) { const s = depthScale(V, z); c.translate(V.vpx, V.vpy); c.scale(s, s); c.translate(-V.vpx, -V.vpy); }
     /* a face's colour (see CHEST.wood): a mix of the front, lit and shaded faces' by its normal, at its top (k 0) or foot */
-    function chestTone(T, nx, ny, k) {
+    function faceTone(M, nx, ny, k) {
       const wf = Math.max(0, ny), wl = Math.max(0, -nx), ws = Math.max(0, nx), wt = wf + wl + ws || 1;
-      return "rgb(" + [0, 1, 2].map(function (j) { return Math.round((T.front[k][j] * wf + T.lit[k][j] * wl + T.shaded[k][j] * ws) / wt); }).join(",") + ")";
+      return "rgb(" + [0, 1, 2].map(function (j) { return Math.round((M.front[k][j] * wf + M.lit[k][j] * wl + M.shaded[k][j] * ws) / wt); }).join(",") + ")";
+    }
+    /* a small 3D facet's colour from its normal n (x, y on the grid, z up towards the viewer): how much it faces the
+       light (above, to the top left), from F[0] (turned away) to F[1] (facing it); a: alpha */
+    const LIGHT = (function () { const v = [-0.42, -0.52, 0.74], l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; })();
+    function facetTone(F, n, a) {
+      const l = Math.hypot(n[0], n[1], n[2]) || 1, d = (n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]) / l, k = clamp((d + 0.3) / 1.25, 0, 1);
+      const rgb = [0, 1, 2].map(function (j) { return Math.round(F[0][j] + (F[1][j] - F[0][j]) * k); }).join(",");
+      return a === undefined ? "rgb(" + rgb + ")" : "rgba(" + rgb + "," + a + ")";
+    }
+    /* whether a facet with normal n (as facetTone's) at the point (x, y, depth z) turns towards the viewer. The view is
+       a perspective from straight above the vanishing point, as high over the walls' tops as the vanishing point is
+       below the maze's middle (so a wall's height drawn there is WALL_H cells, see wallView): the walls' own rule
+       (a face shows if it turns towards the vanishing point), in 3D */
+    function sees(n, x, y, z) {
+      const k = WALL_H * V.cs, hc = V.vpy - (V.oy + V.L.H * V.cs / 2);
+      return n[0] * (V.vpx - x) + n[1] * (V.vpy - y) + n[2] * (hc + z * k) > 0;
     }
     function poly(c, q) { c.beginPath(); c.moveTo(q[0][0], q[0][1]); for (let j = 1; j < q.length; j++) c.lineTo(q[j][0], q[j][1]); c.closePath(); }
+    /* points [x, y, depth] put through proj */
+    function projAll(p) { return p.map(function (q) { return proj(q[0], q[1], q[2]); }); }
     /* a face q (top edge q0 -> q1, foot q2 -> q3), shaded from its top to its foot */
-    function chestFace(c, q, T, nx, ny) {
-      c.fillStyle = lGrad(c, (q[0][0] + q[1][0]) / 2, (q[0][1] + q[1][1]) / 2, (q[2][0] + q[3][0]) / 2, (q[2][1] + q[3][1]) / 2, [[0, chestTone(T, nx, ny, 0)], [1, chestTone(T, nx, ny, 1)]]);
+    function drawFace(c, q, M, nx, ny) {
+      c.fillStyle = lGrad(c, (q[0][0] + q[1][0]) / 2, (q[0][1] + q[1][1]) / 2, (q[2][0] + q[3][0]) / 2, (q[2][1] + q[3][1]) / 2, [[0, faceTone(M, nx, ny, 0)], [1, faceTone(M, nx, ny, 1)]]);
       poly(c, q); c.fill();
     }
     /* the part of a face q from a to b across it and v0 to v1 down it (shares) */
@@ -1272,7 +2233,7 @@ const RENDER = (function () {
     }
     /* a lit edge along the top and left of a rounded rectangle and a dark seam along its bottom and right, inside it
        (as the walls' tops get theirs): each is the shape less itself moved e towards the other corner */
-    function chestEdges(c, x, y, w, h, r, e, lit, dark) {
+    function edges(c, x, y, w, h, r, e, lit, dark) {
       c.save(); rr(c, x, y, w, h, r); c.clip();
       for (const s of [1, -1]) {
         c.beginPath(); c.rect(x - w, y - h, w * 3, h * 3); rrAdd(c, x + s * e, y + s * e, w, h, r);
@@ -1280,49 +2241,109 @@ const RENDER = (function () {
       }
       c.restore();
     }
-    /* the soft shadows on the floor: a tight one right at its foot and the walls' soft one, cast to the bottom right.
-       Each is the shadow of its foot drawn far off to the left, so only the shadow lands */
-    function chestShadow(c, G) {
-      const b = G.body, s = depthScale(V, 1), a = proj(b.x0, b.y0, 1), cs = G.cs, dpr = V.dpr, BIG = V.w + V.h + 64 * cs;
+    /* soft shadows cast on the floor (depth z) by something standing on it, its foot the rounded rectangle b on the
+       grid: one per layer [offset, blur (cells), colour], cast to the bottom right, away from the light. Each is the
+       shadow of the foot drawn far off to the left, so only the shadow lands */
+    function castShadow(c, b, z, layers) {
+      const s = depthScale(V, z), a = proj(b.x0, b.y0, z), cs = V.cs, dpr = V.dpr, BIG = V.w + V.h + 64 * cs;
       c.save(); c.fillStyle = "#000";
-      for (const L of [[0.02, 0.06, CHEST.contact], [0.07, 0.17, MAZE.shade]]) {
+      for (const L of layers) {
         c.shadowColor = L[2]; c.shadowBlur = cs * L[1] * dpr; c.shadowOffsetX = (BIG + cs * L[0]) * dpr; c.shadowOffsetY = cs * L[0] * dpr;
         rr(c, a[0] - BIG, a[1], (b.x1 - b.x0) * s, (b.y1 - b.y0) * s, b.r * s); c.fill();
       }
       c.restore();
     }
-    /* the body: a box from the floor up to the rim. Its outline is the hull of its rounded top and foot; inside it, the
-       faces that turn towards the vanishing point (the front always, a side only off the maze's middle), each shaded
-       for its facing, with a plank seam along it, and the gold bands and the hasp down the front */
-    function chestBody(c, G) {
-      const b = G.body, l = G.lid, cs = G.cs, h = hull(rrPts(b, CB.rim).concat(rrPts(b, 1)));
-      c.save(); poly(c, h); c.fillStyle = chestTone(CHEST.wood, 0, 1, 1); c.fill(); c.clip();
-      const P = proj, lw = Math.max(0.6, cs * 0.016);
+    /* the chest's (and every block standing on the floor's): a tight shadow right at its foot and the walls' soft one */
+    const FOOT_SHADOW = [[0.02, 0.06, CHEST.contact], [0.07, 0.17, MAZE.shade]];
+    /* a box with rounded corners, b on the grid, from depth z0 (its top) down to z1 (its foot), in the material M (faces
+       as MAZE's). Its outline is the hull of its rounded top and foot; inside it, the faces that turn towards the
+       vanishing point (the front always, a side only off the maze's middle), each shaded for its facing; deco(q, nx, ny)
+       then draws on each face. Returns the outline */
+    function extrudeRR(c, b, z0, z1, M, deco) {
+      const P = proj, h = hull(rrPts(b, z0).concat(rrPts(b, z1)));
+      c.save(); poly(c, h); c.fillStyle = faceTone(M, 0, 1, 1); c.fill(); c.clip();
       const faces = [];
-      if (V.vpx < b.x0) faces.push([-1, 0, [P(b.x0, b.y0, CB.rim), P(b.x0, b.y1, CB.rim), P(b.x0, b.y1, 1), P(b.x0, b.y0, 1)]]);
-      if (V.vpx > b.x1) faces.push([1, 0, [P(b.x1, b.y1, CB.rim), P(b.x1, b.y0, CB.rim), P(b.x1, b.y0, 1), P(b.x1, b.y1, 1)]]);
-      if (V.vpy > b.y1) faces.push([0, 1, [P(b.x0, b.y1, CB.rim), P(b.x1, b.y1, CB.rim), P(b.x1, b.y1, 1), P(b.x0, b.y1, 1)]]);
-      for (const f of faces) {
-        const q = f[2];
-        chestFace(c, q, CHEST.wood, f[0], f[1]);
+      if (V.vpx < b.x0) faces.push([-1, 0, [P(b.x0, b.y0, z0), P(b.x0, b.y1, z0), P(b.x0, b.y1, z1), P(b.x0, b.y0, z1)]]);
+      if (V.vpx > b.x1) faces.push([1, 0, [P(b.x1, b.y1, z0), P(b.x1, b.y0, z0), P(b.x1, b.y0, z1), P(b.x1, b.y1, z1)]]);
+      if (V.vpy > b.y1) faces.push([0, 1, [P(b.x0, b.y1, z0), P(b.x1, b.y1, z0), P(b.x1, b.y1, z1), P(b.x0, b.y1, z1)]]);
+      for (const f of faces) { drawFace(c, f[2], M, f[0], f[1]); if (deco) deco(f[2], f[0], f[1]); }
+      c.restore();
+      return h;
+    }
+    /* the round side of a cylinder (centre x, y on the grid, radius r) from depth z0 down to z1: the hull of its top and
+       foot, lit on the left, in shade on the right, darker towards its foot. Returns the outline */
+    function cylSide(c, x, y, r, z0, z1, M) {
+      const pts = [];
+      for (const z of [z0, z1]) for (let j = 0; j < 24; j++) { const a = j / 24 * TAU; pts.push(proj(x + Math.cos(a) * r, y + Math.sin(a) * r, z)); }
+      const h = hull(pts), a0 = proj(x - r, y, z0), a1 = proj(x + r, y, z0), t = proj(x, y + r, z0), f = proj(x, y + r, z1);
+      poly(c, h);
+      c.fillStyle = lGrad(c, a0[0], 0, a1[0], 0, [[0, faceTone(M, -1, 0, 0)], [0.4, faceTone(M, 0, 1, 0)], [1, faceTone(M, 1, 0, 1)]]); c.fill();
+      c.fillStyle = lGrad(c, 0, t[1], 0, f[1], [[0, "rgba(20,26,34,0)"], [1, "rgba(20,26,34,.28)"]]); c.fill();
+      return h;
+    }
+    /* something drawn once into a canvas of its own (on whole device pixels, like buildCache's), covering x0..x1,
+       y0..y1 (css px), and redrawn only when the layout or the grid changes (V.cacheKey); fn(ctx) draws it */
+    function cached(c, id, x0, y0, x1, y1, fn) {
+      const dpr = V.dpr, key = V.cacheKey + "|" + V.w + "|" + V.h;
+      let e = V.sprites[id];
+      if (!e || e.k !== key) {
+        const bx = Math.floor(x0 * dpr) / dpr, by = Math.floor(y0 * dpr) / dpr;
+        const cv2 = (e && e.cv) || document.createElement("canvas"), w = Math.max(1, Math.ceil((x1 - bx) * dpr)), h = Math.max(1, Math.ceil((y1 - by) * dpr));
+        if (cv2.width !== w || cv2.height !== h) { cv2.width = w; cv2.height = h; }
+        const x = cv2.getContext("2d");
+        x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, w, h);
+        x.setTransform(dpr, 0, 0, dpr, -bx * dpr, -by * dpr);
+        x.save(); fn(x); x.restore();
+        e = V.sprites[id] = { k: key, cv: cv2, x: bx, y: by };
+      }
+      c.drawImage(e.cv, e.x, e.y, e.cv.width / dpr, e.cv.height / dpr);
+    }
+    /* the box a cell's contents can draw in: the cell from the walls' tops (depth z0) to the floor (z1), and a margin m */
+    function cellBox(i, m, z0, z1) {
+      const cs = V.cs, x = cx(i), y = cy(i);
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const z of [z0 === undefined ? 0 : z0, z1 === undefined ? 1 : z1]) for (const p of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        const q = proj(x + p[0] * cs / 2, y + p[1] * cs / 2, z);
+        x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]);
+      }
+      return [x0 - m, y0 - m, x1 + m, y1 + m];
+    }
+    /* a soft round shadow under something hovering (a blurred disc drawn once per view, scaled to an ellipse), at
+       (x, y) on the floor, rx by ry px, darkness a */
+    function blob(c, x, y, rx, ry, a) {
+      if (!V.blob) {
+        const b = V.blob = document.createElement("canvas"); b.width = b.height = 64;
+        const x2 = b.getContext("2d"), g = x2.createRadialGradient(32, 32, 0, 32, 32, 32);
+        g.addColorStop(0, "rgba(46,56,70,1)"); g.addColorStop(0.45, "rgba(46,56,70,.6)"); g.addColorStop(1, "rgba(46,56,70,0)");
+        x2.fillStyle = g; x2.fillRect(0, 0, 64, 64);
+      }
+      if (a <= 0.004) return;
+      c.save(); c.globalAlpha = a; c.drawImage(V.blob, x - rx, y - ry, rx * 2, ry * 2); c.restore();
+    }
+    /* the chest's soft shadows on the floor */
+    function chestShadow(c, G) { castShadow(c, G.body, 1, FOOT_SHADOW); }
+    /* the body: a box from the floor up to the rim (extrudeRR), with a plank seam along each face it shows, and the
+       gold bands and the hasp down the front */
+    function chestBody(c, G) {
+      const b = G.body, l = G.lid, cs = G.cs, lw = Math.max(0.6, cs * 0.016);
+      const h = extrudeRR(c, b, CB.rim, 1, CHEST.wood, function (q, nx, ny) {
         /* a plank seam halfway down, and a soft darkening into the floor */
         const m = subFace(q, 0, 1, 0.5, 0.5);
         c.strokeStyle = CHEST.plank; c.lineWidth = lw; c.beginPath(); c.moveTo(m[0][0], m[0][1]); c.lineTo(m[1][0], m[1][1]); c.stroke();
-        if (f[1]) {
+        if (ny) {
           /* down the front: the lid's bands (where they wrap over its front edge) and the hasp under the lock */
           const fr = function (x) { return (x - b.x0) / (b.x1 - b.x0); };
           for (const u of CB.bands) {
             const bx = l.x0 + G.lw * u, bw = G.lw * CB.band / 2, s = subFace(q, fr(bx - bw), fr(bx + bw), 0, 1);
-            chestFace(c, s, CHEST.goldFace, 0, 1);
+            drawFace(c, s, CHEST.goldFace, 0, 1);
             c.strokeStyle = CHEST.goldEdge; c.lineWidth = lw; c.beginPath(); c.moveTo(s[0][0], s[0][1]); c.lineTo(s[3][0], s[3][1]); c.stroke();
             c.strokeStyle = CHEST.goldSeam; c.beginPath(); c.moveTo(s[1][0], s[1][1]); c.lineTo(s[2][0], s[2][1]); c.stroke();
           }
           const hp = subFace(q, fr(G.x - cs * 0.055), fr(G.x + cs * 0.055), 0, 0.5);
-          chestFace(c, hp, CHEST.goldFace, 0, 1);
+          drawFace(c, hp, CHEST.goldFace, 0, 1);
           c.fillStyle = CHEST.keyhole; poly(c, subFace(q, fr(G.x - cs * 0.018), fr(G.x + cs * 0.018), 0.14, 0.36)); c.fill();
         }
-      }
-      c.restore();
+      });
       /* a faint rim, so the wood holds its shape against the pale floor */
       c.strokeStyle = CHEST.rim; c.lineWidth = 1 / V.dpr; poly(c, h); c.stroke();
     }
@@ -1342,7 +2363,7 @@ const RENDER = (function () {
       /* the raised panel, its planks running across */
       const p = Math.min(w, d) * 0.14, pr = r * 0.6;
       c.fillStyle = lGrad(c, p, p, w - p, d - p, CHEST.panel); rr(c, p, p, w - 2 * p, d - 2 * p, pr); c.fill();
-      chestEdges(c, p, p, w - 2 * p, d - 2 * p, pr, e * 0.8, CHEST.panelEdge, CHEST.seam);
+      edges(c, p, p, w - 2 * p, d - 2 * p, pr, e * 0.8, CHEST.panelEdge, CHEST.seam);
       c.strokeStyle = CHEST.plank; c.lineWidth = lw; c.beginPath();
       for (const k of [1 / 3, 2 / 3]) { const y = p + (d - 2 * p) * k; c.moveTo(p, y); c.lineTo(w - p, y); }
       c.stroke();
@@ -1351,7 +2372,7 @@ const RENDER = (function () {
       for (const u of CB.bands) {
         const x = w * u - bw / 2;
         c.fillStyle = lGrad(c, x, 0, x + bw, d, CHEST.gold); c.fillRect(x, -1, bw, d + 2);
-        chestEdges(c, x, -e, bw, d + 2 * e, 0, e * 0.7, CHEST.goldEdge, CHEST.goldSeam);
+        edges(c, x, -e, bw, d + 2 * e, 0, e * 0.7, CHEST.goldEdge, CHEST.goldSeam);
         if (cs >= 22) for (const v of [0.22, 0.78]) {
           c.fillStyle = CHEST.goldSeam; c.beginPath(); c.arc(x + bw / 2 + e * 0.3, d * v + e * 0.3, bw * 0.17, 0, TAU); c.fill();
           c.fillStyle = CHEST.goldEdge; c.beginPath(); c.arc(x + bw / 2 - e * 0.15, d * v - e * 0.15, bw * 0.12, 0, TAU); c.fill();
@@ -1371,10 +2392,10 @@ const RENDER = (function () {
       const pw = w * 0.2, ph = d * 0.34;
       c.beginPath(); rrAdd(c, w / 2 - pw / 2, d - ph, pw, ph + r, [pw * 0.4, pw * 0.4, 0, 0]);
       c.fillStyle = lGrad(c, w / 2 - pw / 2, d - ph, w / 2 + pw / 2, d, CHEST.gold); c.fill();
-      chestEdges(c, w / 2 - pw / 2, d - ph, pw, ph + r, pw * 0.4, e * 0.7, CHEST.goldEdge, CHEST.goldSeam);
+      edges(c, w / 2 - pw / 2, d - ph, pw, ph + r, pw * 0.4, e * 0.7, CHEST.goldEdge, CHEST.goldSeam);
       keyholePath(c, G); c.fillStyle = CHEST.keyhole; c.fill();
       c.restore();
-      chestEdges(c, 0, 0, w, d, r, e, MAZE.bevel, CHEST.seam);
+      edges(c, 0, 0, w, d, r, e, MAZE.bevel, CHEST.seam);
     }
     /* the lid's underside, once it has swung open far enough to be seen: darker wood, its planks across */
     function chestLidUnder(c, G, lit) {
@@ -1382,11 +2403,11 @@ const RENDER = (function () {
       c.fillStyle = lGrad(c, 0, 0, w, d, CHEST.under); rr(c, 0, 0, w, d, r); c.fill();
       /* its frame (the lid's rim, a lighter wood) round a recessed inner panel, the planks across it */
       c.fillStyle = lGrad(c, 0, 0, w, d, CHEST.lid); c.beginPath(); rrAdd(c, 0, 0, w, d, r); rrAdd(c, p, p, w - 2 * p, d - 2 * p, r * 0.5); c.fill("evenodd");
-      chestEdges(c, p, p, w - 2 * p, d - 2 * p, r * 0.5, e, CHEST.seam, CHEST.panelEdge);
+      edges(c, p, p, w - 2 * p, d - 2 * p, r * 0.5, e, CHEST.seam, CHEST.panelEdge);
       c.strokeStyle = CHEST.plank; c.lineWidth = Math.max(0.6, cs * 0.016); c.beginPath();
       for (const k of [1 / 3, 2 / 3]) { const y = p + (d - 2 * p) * k; c.moveTo(p, y); c.lineTo(w - p, y); }
       c.stroke();
-      chestEdges(c, 0, 0, w, d, r, e, MAZE.bevel, CHEST.seam);
+      edges(c, 0, 0, w, d, r, e, MAZE.bevel, CHEST.seam);
       /* lit warm from the hinge by the gold below it */
       if (lit > 0.01) {
         c.save(); c.globalCompositeOperation = "lighter";
@@ -1401,16 +2422,16 @@ const RENDER = (function () {
       const l = G.lid, D = G.ld, H = G.tH, r = l.r, cs = G.cs, top = lidXf(G, th, H), bot = lidXf(G, th, 0);
       const P = function (x, a, b) { return lidPt(G, th, x, a, b); };
       c.save(); c.transform(bot[0], bot[1], bot[2], bot[3], bot[4], bot[5]);
-      c.fillStyle = chestTone(CHEST.wood, 0, 1, 1); rr(c, 0, 0, G.lw, D, r); c.fill(); c.restore();
+      c.fillStyle = faceTone(CHEST.wood, 0, 1, 1); rr(c, 0, 0, G.lw, D, r); c.fill(); c.restore();
       /* the sides: a side shows towards the vanishing point, as the body's do */
-      if (V.vpx < l.x0) chestFace(c, [P(l.x0, r, H), P(l.x0, D - r, H), P(l.x0, D - r, 0), P(l.x0, r, 0)], CHEST.wood, -1, 0);
-      if (V.vpx > l.x1) chestFace(c, [P(l.x1, D - r, H), P(l.x1, r, H), P(l.x1, r, 0), P(l.x1, D - r, 0)], CHEST.wood, 1, 0);
+      if (V.vpx < l.x0) drawFace(c, [P(l.x0, r, H), P(l.x0, D - r, H), P(l.x0, D - r, 0), P(l.x0, r, 0)], CHEST.wood, -1, 0);
+      if (V.vpx > l.x1) drawFace(c, [P(l.x1, D - r, H), P(l.x1, r, H), P(l.x1, r, 0), P(l.x1, D - r, 0)], CHEST.wood, 1, 0);
       const q = [P(l.x0 + r, D, H), P(l.x1 - r, D, H), P(l.x1 - r, D, 0), P(l.x0 + r, D, 0)];
       if ((q[1][0] - q[0][0]) * (q[2][1] - q[1][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[1][0]) < 0) {
-        chestFace(c, q, CHEST.wood, 0, 1);
+        drawFace(c, q, CHEST.wood, 0, 1);
         const fr = function (u) { return (u - r) / (G.lw - 2 * r); };
-        for (const u of CB.bands) chestFace(c, subFace(q, fr(G.lw * (u - CB.band / 2)), fr(G.lw * (u + CB.band / 2)), 0, 1), CHEST.goldFace, 0, 1);
-        chestFace(c, subFace(q, fr(G.lw * 0.4), fr(G.lw * 0.6), 0, 1), CHEST.goldFace, 0, 1);
+        for (const u of CB.bands) drawFace(c, subFace(q, fr(G.lw * (u - CB.band / 2)), fr(G.lw * (u + CB.band / 2)), 0, 1), CHEST.goldFace, 0, 1);
+        drawFace(c, subFace(q, fr(G.lw * 0.4), fr(G.lw * 0.6), 0, 1), CHEST.goldFace, 0, 1);
       }
       if (top[0] * top[3] - top[1] * top[2] > 0) { c.save(); c.transform(top[0], top[1], top[2], top[3], top[4], top[5]); chestLidTop(c, G); c.restore(); }
       else { c.save(); c.transform(bot[0], bot[1], bot[2], bot[3], bot[4], bot[5]); chestLidUnder(c, G, lit); c.restore(); }
@@ -1418,24 +2439,8 @@ const RENDER = (function () {
     /* the closed chest, still: its shadow, body and lid, drawn once into a canvas of its own (on whole device pixels,
        like buildCache's) and redrawn only when the layout or the floor changes */
     function chestCached(c, G) {
-      const dpr = V.dpr, cs = G.cs, key = V.cacheKey + "|" + V.w + "|" + V.h;
-      let e = V.chestC[G.i];
-      if (!e || e.k !== key) {
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const z of [0, 1]) for (const p of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-          const q = proj(G.x + p[0] * cs / 2, G.y + p[1] * cs / 2, z);
-          x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]);
-        }
-        const m = cs * 0.35, bx = Math.floor((x0 - m) * dpr) / dpr, by = Math.floor((y0 - m) * dpr) / dpr;
-        const cv2 = (e && e.cv) || document.createElement("canvas"), w = Math.ceil((x1 + m - bx) * dpr), h = Math.ceil((y1 + m - by) * dpr);
-        if (cv2.width !== w || cv2.height !== h) { cv2.width = w; cv2.height = h; }
-        const x = cv2.getContext("2d");
-        x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, w, h);
-        x.setTransform(dpr, 0, 0, dpr, -bx * dpr, -by * dpr);
-        x.save(); clipFloor(x); chestShadow(x, G); chestBody(x, G); chestLid(x, G, 0); x.restore();
-        e = V.chestC[G.i] = { k: key, cv: cv2, x: bx, y: by };
-      }
-      c.drawImage(e.cv, e.x, e.y, e.cv.width / dpr, e.cv.height / dpr);
+      const b = cellBox(G.i, G.cs * 0.35);
+      cached(c, "chest" + G.i, b[0], b[1], b[2], b[3], function (x) { clipFloor(x); chestShadow(x, G); chestBody(x, G); chestLid(x, G, 0); });
     }
     /* light, added to what is under it: a soft glow on the floor round a chest that can be opened (pulsing slowly), or
        swelling as it opens and settling */
@@ -1517,7 +2522,7 @@ const RENDER = (function () {
       c.save(); clipFloor(c); chestShadow(c, G); chestBody(c, G);
       /* the rim, and the inside: the back wall's inner face down to the gold, which lies a little below the rim */
       const s = depthScale(V, CB.rim), a = proj(b.x0, b.y0, CB.rim);
-      c.fillStyle = chestTone(CHEST.wood, -1, 0, 0); rr(c, a[0], a[1], (b.x1 - b.x0) * s, (b.y1 - b.y0) * s, b.r * s); c.fill();
+      c.fillStyle = faceTone(CHEST.wood, -1, 0, 0); rr(c, a[0], a[1], (b.x1 - b.x0) * s, (b.y1 - b.y0) * s, b.r * s); c.fill();
       const wt = cs * 0.045, ib = { x0: b.x0 + wt, y0: b.y0 + wt, x1: b.x1 - wt, y1: b.y1 - wt, r: b.r * 0.6 };
       const ia = proj(ib.x0, ib.y0, CB.rim), iw = (ib.x1 - ib.x0) * s, ih = (ib.y1 - ib.y0) * s;
       c.save(); rr(c, ia[0], ia[1], iw, ih, ib.r * s); c.clip();
