@@ -8,6 +8,7 @@
    optimal solution in U R D L, the one with the fewest moves among those that fill par cells (ties broken by the order
    U R D L, so the result is deterministic), or { par: null } when the chest can't be reached.
    explore(def) walks the whole state graph instead and returns it, for the level tools (tools/gen.js) to measure.
+   It keeps each state's moves' events only when asked (opt.events), as they cost much memory in a big graph.
 
    node tools/solve.js            solve every level in js/levels.js and compare with its par and sol
    node tools/solve.js 3 7 12     only these levels
@@ -89,10 +90,11 @@ function solve(def, opt) {
   return { par: null, states: ids.size, L: L };
 }
 
-/* the whole state graph: nodes[i] = { st, out: [4 x (node id | -1 none | -2 dead | -3 won)], ev: [4 x events] } */
+/* the whole state graph: nodes[i] = { st, out: [4 x (node id | -1 none | -2 dead | -3 won)], ev: [4 x events] (with
+   opt.events) }, and ids: RULES.key of a state -> its node id */
 function explore(def, opt) {
   opt = opt || {};
-  const L = def.N ? def : R.compile(def), max = opt.maxStates || 4e5;
+  const L = def.N ? def : R.compile(def), max = opt.maxStates || 4e5, keepEv = !!opt.events;
   const ids = new Map(), nodes = [];
   const add = function (st) {
     const k = R.key(L, st); let id = ids.get(k);
@@ -101,17 +103,17 @@ function explore(def, opt) {
   };
   add(R.newState(L));
   for (let i = 0; i < nodes.length; i++) {
-    if (nodes.length > max) return { L: L, nodes: nodes, gaveUp: true };
-    const n = nodes[i]; n.out = [-1, -1, -1, -1]; n.ev = [null, null, null, null];
+    if (nodes.length > max) return { L: L, nodes: nodes, ids: ids, gaveUp: true };
+    const n = nodes[i]; n.out = [-1, -1, -1, -1]; if (keepEv) n.ev = [null, null, null, null];
     for (let d = 0; d < 4; d++) {
       const s1 = R.clone(n.st), ev = R.move(L, s1, d);
       if (!ev) continue;
-      n.ev[d] = ev;
+      if (keepEv) n.ev[d] = ev;
       n.out[d] = s1.won ? -3 : s1.dead ? -2 : add(s1);
       if (s1.won) n.winUsed = Math.min(n.winUsed === undefined ? 1e9 : n.winUsed, s1.used);
     }
   }
-  return { L: L, nodes: nodes, gaveUp: false };
+  return { L: L, nodes: nodes, ids: ids, gaveUp: false };
 }
 
 module.exports = { solve: solve, explore: explore };

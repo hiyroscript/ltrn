@@ -122,7 +122,7 @@ Each level's `sol` is one solution that fills exactly `par` cells, written as `U
 
 ## Tools
 
-All of them call `RULES` directly, so they play exactly the game the player plays (`test-render.js` also drives `RENDER`'s own view, with no canvas). GitHub Actions runs the three tests on every push and pull request (`.github/workflows/tests.yml`), so a change to a level or to the drawing that breaks one of them is caught:
+All of them call `RULES` directly, so they play exactly the game the player plays (`test-render.js` also drives `RENDER`'s own view, with no canvas). GitHub Actions runs the four tests on every push and pull request (`.github/workflows/tests.yml`), so a change to a level or to the drawing that breaks one of them is caught:
 
 ```bash
 node tools/test-rules.js     # tests for the movement rules: the dash, phasing, the trail, every obstacle
@@ -131,11 +131,31 @@ node tools/check-levels.js   # every level's sol reaches the chest filling par c
 node tools/test-render.js    # the stickman is never drawn standing on a wall's top: every place it could stand in
                              # every map (and in random mazes), and the real view playing every level frame by frame;
                              # and its trail, painted on the floor, never shows on a wall's top, in any map
+node tools/difficulty.js     # every level's difficulty score D against the curve (below): within ±2% of its target,
+                             # 1.07-1.13× the level before; and no floor unused, every obstacle mattering
 node tools/solve.js [n ...]  # the optimal solver: par and one optimal sol for each level, compared with levels.js
 node tools/gen.js [n|all]    # measures a level: choices, traps, dives, whether each obstacle matters
 ```
 
-`tools/solve.js` searches the full state (position, feet, facing, the trail, collapsed blocks, the key, shards, the switch, and the move count's phase for pulse lasers and saws) for the fewest cells filled, then the fewest moves. `tools/gen.js` also has the annealing search that proposed the level maps, which were then picked and touched up by hand.
+`tools/solve.js` searches the full state (position, feet, facing, the trail, collapsed blocks, the key, shards, the switch, and the move count's phase for pulse lasers and saws) for the fewest cells filled, then the fewest moves. `tools/gen.js` also has the annealing search that proposed the level maps (aiming each at its difficulty target), which were then picked and touched up by hand.
+
+### Difficulty curve
+
+Every level is exactly 1.10× harder than the one before, by one fixed, objective score. `tools/difficulty.js` measures it on the level's whole state graph, using only `analyze()` and `relevance()` from `tools/gen.js`:
+
+```
+D = 1.0 × par                      // cells in the optimal solution
+  + 2.0 × moves                    // swipes in the optimal solution
+  + 1.5 × phases                   // dives the solution needs
+  + 3.0 × traps                    // swipes along sol that look fine but doom the run
+  + 0.5 × choices                  // live alternatives along sol
+  + 20  × doomed                   // share (0–1) of reachable states that can't win
+  + 1.0 × max(0, fastUsed − par)   // how much the "quick" route misleads
+  + 4.0 × relevantObstacleKinds    // distinct obstacle kinds that matter
+  + (needPhase ? 3 : 0)
+```
+
+The weights were fixed before any level was designed. Level 1's score is D₁, and level *n*'s target is Tₙ = D₁ × 1.10^(n−1), so level 30 is about 15.9× level 1. Level 1 is a gentle tutorial (par 6, four swipes, one dive past a laser) and scores D₁ = 22.5; level 30 scores about 353. Every level's D must be within ±2% of its target, and every level must score 1.07 to 1.13 times the level before it, so none is easier than the last. `node tools/difficulty.js` prints n, name, D, Tₙ, the error and the ratio for each level, and exits non-zero if any level misses its band (or if a measure gives up, some floor is never used, or an obstacle doesn't matter).
 
 ## Settings and saved data
 
