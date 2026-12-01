@@ -373,6 +373,46 @@ const LEVELS = [
       "#.#.#S.##-###",
       "##...#....###",
       "#############"
+    ] },
+  { n: 24, name: "Still Water", par: 54, sol: "DRRRURRDRDDLULULDLDRURURDL",
+    map: [
+      "#############",
+      "#S.##.......#",
+      "##..##.##.#.#",
+      "#..##p.#..#.#",
+      "#...#E##.##.#",
+      "#..np#....#.#",
+      "###n####.####",
+      "#n#.n.nn###.#",
+      "#n#.#######.#",
+      "#.nn#..nnn#.#",
+      "#.#######n#n#",
+      "#.#nnnnn#n#n#",
+      "#.###n#n#n#n#",
+      "#.#..n#n#.#n#",
+      "#n#.###n#.#n#",
+      "#nnn#C..#nnn#",
+      "#############"
+    ] },
+  { n: 25, name: "Polestar", par: 57, sol: "LDRRRDLURRDDLULULULDLDRURURDL",
+    map: [
+      "#############",
+      "#.S......####",
+      "###.M#.#.##.#",
+      "#.##..%#..###",
+      "#.#..X##.####",
+      "#.##...#.#..#",
+      "###n#######.#",
+      "#n#n..nn###.#",
+      "#n#.#n#####n#",
+      "#nn.#n..nn#n#",
+      "#n#######.#n#",
+      "#n#nn...#.#n#",
+      "#n###n#n#.nn#",
+      "#.#..n#n#.n.#",
+      "#.#.###n##n.#",
+      "###n#C...#n.#",
+      "#############"
     ] }
 ];
 /* the scenes on the new-obstacle cards (tools/check-levels.js checks that each plays out as its card says) */
