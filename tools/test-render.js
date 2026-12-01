@@ -1,7 +1,7 @@
 /* ---- tools/test-render.js ----
    ============================================================================
-   Tests for where RENDER (js/render.js) draws the stickman among the tall walls. The rule they guard: the stickman
-   must never look as if it stands on a roof (a wall's top). It is drawn halfway down the walls (STAND) by
+   Tests for where RENDER (js/render.js) draws the stickman and its trail among the tall walls. The rule they guard:
+   neither may ever look as if it is on a roof (a wall's top). It is drawn halfway down the walls (STAND) by
    RENDER.standAt: on the middle of a wall face that turns towards the viewer, and on the wall's edge where the face
    turns away, never moved onto the wall's top.
 
@@ -14,7 +14,10 @@
        under them, and on a ceiling they still go down the face, off its edge;
      - the real view (RENDER.create, with no canvas), playing every level's sol, every card and the home loop, frame
        by frame: wherever V.figAt (what drawFig draws) puts the stickman, its feet are not on the wall's top; and
-       whenever it stands still, it stands on a wall.
+       whenever it stands still, it stands on a wall;
+     - the trail, painted on the floor: the real drawing code (V.testTrail) run on a stand-in for the canvas that
+       records geometry, with every open cell painted, in every map and layout: no point on a wall's roof is both
+       painted and inside the clips, and the paint is seen on the floor.
 
    node tools/test-render.js
    ========================================================================== */
@@ -141,6 +144,115 @@ test("the real view, playing every level, card and the home loop frame by frame:
   }
   if (bad.length) throw new Error(bad.length + " frames, e.g.\n      " + bad.slice(0, 8).join("\n      "));
   console.log("      " + frames + " frames checked (" + still + " standing still)");
+});
+
+/* ---------------- the trail stays on the path, off the walls' roofs ----------------
+   The trail is paint on the floor (see drawTrail in js/render.js): the walls' tops in front of it must hide it, as
+   they hide the floor. This runs the real drawing code (V.testTrail) on a stand-in for the canvas that only records
+   geometry: every shape is flattened into polygons in screen space, every clip is kept, and every fill is kept with
+   the clips it was made under. Then, with every open cell of the maze painted, no point on any wall's roof may be
+   both inside the paint and inside all its clips. So a maze that is added or redrawn is checked the same way, and a
+   change to the drawing that lets the paint over the roofs again fails here. */
+
+/* a path in the stand-in: subpaths flattened into polygons (arcs into short segments), each point put through tf
+   (the context's transform when it was added; none for a stand-in Path2D, whose points are transformed when it is
+   used) */
+function FlatPath(tf) { this.tf = tf || function (x, y) { return [x, y]; }; this.polys = []; this.cur = null; this.last = null; }
+FlatPath.prototype.moveTo = function (x, y) { this.cur = [this.tf(x, y)]; this.polys.push(this.cur); this.last = [x, y]; };
+FlatPath.prototype.lineTo = function (x, y) { if (!this.cur) return this.moveTo(x, y); this.cur.push(this.tf(x, y)); this.last = [x, y]; };
+FlatPath.prototype.closePath = function () { this.cur = null; };
+FlatPath.prototype.rect = function (x, y, w, h) { this.moveTo(x, y); this.lineTo(x + w, y); this.lineTo(x + w, y + h); this.lineTo(x, y + h); this.closePath(); };
+FlatPath.prototype.arc = function (cx, cy, r, a0, a1, ccw) {
+  let d = a1 - a0;
+  if (ccw) { while (d > 0) d -= Math.PI * 2; } else { while (d < 0) d += Math.PI * 2; }
+  const n = Math.max(2, Math.ceil(Math.abs(d) / 0.2));
+  for (let i = 0; i <= n; i++) { const a = a0 + d * i / n, x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r; i === 0 && !this.cur ? this.moveTo(x, y) : this.lineTo(x, y); }
+};
+FlatPath.prototype.arcTo = function (x1, y1, x2, y2, r) {
+  const p0 = this.last || [x1, y1], ax = p0[0] - x1, ay = p0[1] - y1, bx = x2 - x1, by = y2 - y1, la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+  const cos = la && lb ? (ax * bx + ay * by) / (la * lb) : 1;
+  if (!r || !la || !lb || Math.abs(cos) > 0.9999) return this.lineTo(x1, y1);
+  const half = Math.acos(cos) / 2, t = r / Math.tan(half), ux = ax / la, uy = ay / la, vx = bx / lb, vy = by / lb;
+  const t1 = [x1 + ux * t, y1 + uy * t], t2 = [x1 + vx * t, y1 + vy * t], mx = ux + vx, my = uy + vy, ml = Math.hypot(mx, my), k = r / Math.sin(half);
+  const c = [x1 + mx / ml * k, y1 + my / ml * k], a0 = Math.atan2(t1[1] - c[1], t1[0] - c[0]), a1 = Math.atan2(t2[1] - c[1], t2[0] - c[0]);
+  this.lineTo(t1[0], t1[1]);
+  let d = a1 - a0; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
+  for (let i = 1; i <= 6; i++) { const a = a0 + d * i / 6; this.lineTo(c[0] + Math.cos(a) * r, c[1] + Math.sin(a) * r); }
+};
+/* is (x, y) inside these polygons, by the nonzero rule (as the trail is filled and the floor clipped)? */
+function inside(polys, x, y) {
+  let w = 0;
+  for (const p of polys) {
+    if (x < p.x0 || x > p.x1 || y < p.y0 || y > p.y1) continue;
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+      const a = p[j], b = p[i];
+      if (a[1] <= y) { if (b[1] > y && (b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1]) > 0) w++; }
+      else if (b[1] <= y && (b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1]) < 0) w--;
+    }
+  }
+  return w !== 0;
+}
+function boxed(polys) { for (const p of polys) { p.x0 = Math.min.apply(null, p.map(function (q) { return q[0]; })); p.x1 = Math.max.apply(null, p.map(function (q) { return q[0]; })); p.y0 = Math.min.apply(null, p.map(function (q) { return q[1]; })); p.y1 = Math.max.apply(null, p.map(function (q) { return q[1]; })); } return polys; }
+/* the stand-in 2D context: its transform, save / restore, the current path, clips, and the fills made */
+function recorder() {
+  let m = [1, 0, 0, 1, 0, 0], clips = [], path = null;
+  const stack = [], fills = [], tf = function (x, y) { return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; };
+  const mul = function (a, b, c, d, e, f) { m = [m[0] * a + m[2] * b, m[1] * a + m[3] * b, m[0] * c + m[2] * d, m[1] * c + m[3] * d, m[0] * e + m[2] * f + m[4], m[1] * e + m[3] * f + m[5]]; };
+  const c = {
+    fills: fills, fillStyle: "", strokeStyle: "", lineWidth: 1, globalAlpha: 1,
+    save: function () { stack.push([m.slice(), clips.slice()]); },
+    restore: function () { const s = stack.pop(); if (s) { m = s[0]; clips = s[1]; } },
+    translate: function (x, y) { mul(1, 0, 0, 1, x, y); }, scale: function (x, y) { mul(x, 0, 0, y, 0, 0); },
+    transform: function (a, b, cc, d, e, f) { mul(a, b, cc, d, e, f); }, setTransform: function (a, b, cc, d, e, f) { m = [a, b, cc, d, e, f]; },
+    beginPath: function () { path = new FlatPath(tf); },
+    clip: function (p) {
+      const src = p instanceof FlatPath ? p.polys.map(function (q) { return q.map(function (r) { return tf(r[0], r[1]); }); }) : path.polys;
+      clips = clips.concat([boxed(src.filter(function (q) { return q.length > 2; }))]);
+    },
+    fill: function () { fills.push({ polys: boxed(path.polys.filter(function (q) { return q.length > 2; })), clips: clips.slice() }); }
+  };
+  for (const k of ["moveTo", "lineTo", "arc", "arcTo", "rect", "closePath"]) c[k] = function () { if (!path) path = new FlatPath(tf); path[k].apply(path, arguments); };
+  return c;
+}
+
+test("the trail, in every map and layout, with every open cell painted: never on a wall's roof", function () {
+  let checked = 0, views = 0;
+  const bad = [];
+  for (const mp of maps) {
+    const L = R.compile(mp.def);
+    const layouts = mp.game ? LAYOUTS.slice(0, 2) : mp.card ? [LAYOUTS[3]] : mp.home ? [LAYOUTS[2]] : [];
+    layouts.push(randomLayout());
+    for (const lay of layouts) {
+      const V = view(L, lay, lay.max || 64);
+      for (let w = 0; w < V.vs.trail.length; w++) V.vs.trail[w] = 0xFFFFFFFF;   /* every cell painted */
+      const c = recorder();
+      V.testTrail(c, new FlatPath());
+      views++;
+      if (!c.fills.length) { bad.push(mp.name + ", " + lay.name + ": no trail was drawn"); continue; }
+      /* and the paint must be seen on the floor (so this can't pass by clipping everything away) */
+      const seen = function (px, py) { return c.fills.some(function (f) { return inside(f.polys, px, py) && f.clips.every(function (cl) { return inside(cl, px, py); }); }); };
+      let onFloor = false;
+      for (let i = 0; i < L.N && !onFloor; i++) {
+        if (R.solid(L, V.vs, i)) continue;
+        for (const fy of [0.6, 0.75, 0.9]) if (seen(V.ox + (i % L.W + 0.5) * V.cs, V.oy + (((i / L.W) | 0) + fy) * V.cs)) { onFloor = true; break; }
+      }
+      if (!onFloor) bad.push(mp.name + ", " + lay.name + ": the trail is not seen on the floor anywhere");
+      /* points on the roofs: a grid over every wall cell's top beside open floor, clear of the fillets that round a wall's
+         corner into the floor (they are floor) */
+      const cs = V.cs, near = function (x, y) { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const ax = x + dx, ay = y + dy; if (ax >= 0 && ay >= 0 && ax < L.W && ay < L.H && !R.solid(L, V.vs, ay * L.W + ax)) return true; } return false; };
+      for (let i = 0; i < L.N; i++) {
+        const x = i % L.W, y = (i / L.W) | 0;
+        if (!R.solid(L, V.vs, i) || !near(x, y)) continue;
+        for (const fy of [0.15, 0.325, 0.5, 0.675, 0.85]) for (const fx of [0.15, 0.325, 0.5, 0.675, 0.85]) {
+          const px = V.ox + (x + fx) * cs, py = V.oy + (y + fy) * cs;
+          checked++;
+          if (seen(px, py)) bad.push(mp.name + ", " + lay.name + ": paint on the roof of wall " + x + "," + y + " at " + fx + "," + fy);
+        }
+      }
+    }
+  }
+  if (bad.length) throw new Error(bad.length + " points, e.g.\n      " + bad.slice(0, 8).join("\n      "));
+  console.log("      " + checked + " roof points checked, in " + views + " views of " + maps.length + " maps");
 });
 
 console.log(passed + " passed, " + failed + " failed");

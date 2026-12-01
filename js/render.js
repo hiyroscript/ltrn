@@ -872,6 +872,31 @@ const RENDER = (function () {
       const tc = t.getContext("2d"); tc.setTransform(1, 0, 0, 1, 0, 0); tc.clearRect(0, 0, t.width, t.height);
       return tc;
     }
+    /* the floor's outline at the walls' tops, in css px from the maze's top-left corner, added to p (a Path2D, or
+       anything with its moveTo / lineTo / arcTo / arc / closePath): every open cell, its corners rounded where two
+       walls meet it, and a fillet rounding each wall corner that juts into open floor (three open cells round it).
+       It is the floor's footprint every clip uses (V.floorPath, see clipFloor and clipDeep), made from the map as it
+       stands, so any maze, a new or changed one included, gets the same clipping (tools/test-render.js checks it) */
+    function floorOutline(p) {
+      const L = V.L, cs = V.cs, W = L.W, H = L.H, rad = cs * 0.2;
+      const op = function (x, y) { return x >= 0 && y >= 0 && x < W && y < H && !R.solid(L, V.vs, y * W + x); };
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        if (!op(x, y)) continue;
+        const u = !op(x, y - 1), r = !op(x + 1, y), d = !op(x, y + 1), l = !op(x - 1, y);
+        rrAdd(p, x * cs, y * cs, cs, cs, [u && l ? rad : 0, u && r ? rad : 0, d && r ? rad : 0, d && l ? rad : 0]);
+      }
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        if (op(x, y)) continue;
+        for (const q of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+          if (op(x + q[0], y) && op(x, y + q[1]) && op(x + q[0], y + q[1])) {
+            const px = x * cs + (q[0] > 0 ? cs : 0), py = y * cs + (q[1] > 0 ? cs : 0), r2 = rad * 0.9;
+            p.moveTo(px, py); p.lineTo(px - q[0] * r2, py);
+            p.arc(px - q[0] * r2, py - q[1] * r2, r2, q[1] > 0 ? Math.PI / 2 : -Math.PI / 2, q[0] > 0 ? 0 : Math.PI, (q[0] > 0) === (q[1] > 0));
+            p.closePath();
+          }
+        }
+      }
+    }
     /* the static layer, the block (see MAZE): the maze (tall wall blocks and the floor below them, with the grid, the
        soft shadows and the bevels) and the parts of obstacles that only change with the grid. It is laid on whole
        device pixels: its corner is the device pixel at or before the maze's, less a margin, and all in it is drawn
@@ -906,22 +931,7 @@ const RENDER = (function () {
          cells round it). walls: the slab less the floor; around: everything but the floor (both even-odd) */
       const outer = new Path2D(), floor = new Path2D(), rad = cs * 0.2;
       rrAdd(outer, 0, 0, W * cs, H * cs, R0);
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        if (!op(x, y)) continue;
-        const u = !op(x, y - 1), r = !op(x + 1, y), d = !op(x, y + 1), l = !op(x - 1, y);
-        rrAdd(floor, x * cs, y * cs, cs, cs, [u && l ? rad : 0, u && r ? rad : 0, d && r ? rad : 0, d && l ? rad : 0]);
-      }
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        if (op(x, y)) continue;
-        for (const q of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-          if (op(x + q[0], y) && op(x, y + q[1]) && op(x + q[0], y + q[1])) {
-            const px = x * cs + (q[0] > 0 ? cs : 0), py = y * cs + (q[1] > 0 ? cs : 0), r2 = rad * 0.9;
-            floor.moveTo(px, py); floor.lineTo(px - q[0] * r2, py);
-            floor.arc(px - q[0] * r2, py - q[1] * r2, r2, q[1] > 0 ? Math.PI / 2 : -Math.PI / 2, q[0] > 0 ? 0 : Math.PI, (q[0] > 0) === (q[1] > 0));
-            floor.closePath();
-          }
-        }
-      }
+      floorOutline(floor);
       V.floorPath = floor;
       const walls = new Path2D(outer), around = new Path2D();
       walls.addPath(floor); around.rect(-2 * cs, -2 * cs, (W + 4) * cs, (H + 4) * cs); around.addPath(floor);
@@ -2134,11 +2144,13 @@ const RENDER = (function () {
         else if (k === T.CHEST) drawChest(c, i, R.chestOpen(L, vs), V.won, L.gems.length - R.popcount(vs.gems), t);
       }
     }
-    function drawDynamic(c, t) {
+    /* the trail, painted on the floor (drawn by drawDynamic) */
+    function drawTrail(c) {
       const L = V.L, vs = V.vs, cs = V.cs, ox = V.ox, oy = V.oy;
       /* the trail: paint on the floor of every painted cell (and the joins between neighbours) in one path, filled
-         once. It lies on the floor, down where the walls' faces end, so it is seen only where the floor is (the walls'
-         tops and faces in front hide it as they hide the floor), under everything standing there (V.cacheUp, then
+         once. It lies on the floor, down where the walls' faces end, so it is seen only where the floor is: inside the
+         floor's footprint at the walls' tops (clipFloor: the tops in front hide it) and where the floor itself shows
+         deep down (clipDeep: the faces hide it), as the floor is, under everything standing there (V.cacheUp, then
          the live parts). Its colour (COL.trail) is a pale blue-white, so the white stickman stands out on it */
       c.save(); clipDeep(c); atDepth(c, 1);
       c.fillStyle = COL.trail;
@@ -2163,6 +2175,13 @@ const RENDER = (function () {
       }
       if (anyTrail) c.fill("nonzero");
       c.restore();
+    }
+    /* for tools/test-render.js, which has no canvas: the floor's outline built into sink (a stand-in for Path2D) and
+       kept as the floor's footprint, then the trail drawn on c (a stand-in for a 2D context), exactly as a frame
+       draws them */
+    V.testTrail = function (c, sink) { floorOutline(sink); V.floorPath = sink; drawTrail(c); };
+    function drawDynamic(c, t) {
+      drawTrail(c);
       /* what is cut into the floor or stands on it, over the paint (see staticUp), then the live parts */
       if (V.cacheUp) c.drawImage(V.cacheUp, V.cacheX, V.cacheY, V.cacheUp.width / V.dpr, V.cacheUp.height / V.dpr);
       drawUnder(c, t);
@@ -2213,10 +2232,11 @@ const RENDER = (function () {
        The chest's craft, used by it and by every obstacle (see "the obstacles" below) */
     /* seen only through the floor's footprint (at the walls' tops), so the tops in front hide whatever is behind them */
     function clipFloor(c) { if (V.floorPath) { c.translate(V.ox, V.oy); c.clip(V.floorPath); c.translate(-V.ox, -V.oy); } }
-    /* only where the floor itself is seen, deep down: for what lies flat on the floor (a shadow, a puddle, a plate), so
-       it never lands on a wall's face */
+    /* only where the floor itself is seen, deep down: for what lies flat on the floor (a shadow, a puddle, a plate, the
+       trail), so it never lands on a wall's face, nor on a wall's top in front of it (it is inside clipFloor too) */
     function clipDeep(c) {
       if (!V.floorPath) return;
+      clipFloor(c);
       const s = depthScale(V, 1);
       c.translate(V.vpx + (V.ox - V.vpx) * s, V.vpy + (V.oy - V.vpy) * s); c.scale(s, s); c.clip(V.floorPath);
       c.scale(1 / s, 1 / s); c.translate(-(V.vpx + (V.ox - V.vpx) * s), -(V.vpy + (V.oy - V.vpy) * s));

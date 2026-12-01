@@ -1,7 +1,7 @@
 # Runs the project's tests on every push and pull request. No dependencies: plain Node on the repository as it is.
 #   test-rules.js    the movement rules
 #   check-levels.js  every level, card and the home demo against the rules and the solver
-#   test-render.js   where the stickman is drawn: never on a wall's top, in any map (a redrawn level included)
+#   test-render.js   where the stickman and its trail are drawn: never on a wall's top, in any map (a redrawn level included)
 name: tests
 on:
   push:
