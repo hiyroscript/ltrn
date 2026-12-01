@@ -1,7 +1,8 @@
 /* ---- tools/difficulty.js ----
    ============================================================================
-   The difficulty curve. One fixed, objective score per level, measured only from analyze() and relevance() in
-   tools/gen.js (the whole state graph and the optimal solver, played through RULES.move):
+   The difficulty curve. One fixed, objective score per level, measured only from analyze() and relevance() (the whole
+   state graph and the optimal solver, played through RULES.move). The score and its measures are in js/gen.js
+   (GEN.formula, GEN.difficulty), where Infinite Light uses them to aim its mazes at levels 10, 20 and 30:
 
      D = 1.0 × par                      cells in the optimal solution
        + 2.0 × moves                    swipes in the optimal solution
@@ -28,43 +29,14 @@
    node tools/difficulty.js 3 7 12    measure only these (the curve still comes from level 1)
    ========================================================================== */
 "use strict";
-const { analyze, relevance } = require("./gen.js");
+const GEN = require("../js/gen.js");
+const { formula, WEIGHTS, KIND, MAX_STATES } = GEN;
 
-const WEIGHTS = { par: 1.0, moves: 2.0, phases: 1.5, traps: 3.0, choices: 0.5, doomed: 20, misled: 1.0, kinds: 4.0, needPhase: 3 };
 const STEP = 1.10, BAND = 0.02, RATIO = [1.07, 1.13];
-/* the state limit for every search: high enough that none of the levels comes near it */
-const MAX_STATES = 4e6;
 
-/* the obstacle kind (OBSTACLES[].k) each map character belongs to */
-const KIND = {
-  "-": "laser", "^": "spike", "X": "ward", "g": "goo", "%": "crumble", "k": "key", "G": "key", "~": "pulse", "=": "pulse",
-  "E": "eye", "U": "oneway", "R": "oneway", "D": "oneway", "L": "oneway", "w": "switch", "r": "switch", "b": "switch",
-  "p": "portal", "q": "portal", "n": "null", "M": "magnet", "*": "gem", "s": "saw"
-};
-
-function formula(a, rel) {
-  const kinds = {};
-  for (const u of rel) if (u.matters) kinds[KIND[u.ch]] = 1;
-  const parts = {
-    par: a.par, moves: a.moves, phases: a.phases, traps: a.traps, choices: a.choices, doomed: a.doomed,
-    misled: Math.max(0, a.fastUsed - a.par), kinds: Object.keys(kinds).length, needPhase: a.needPhase ? 1 : 0
-  };
-  let D = 0;
-  for (const k in WEIGHTS) D += WEIGHTS[k] * parts[k];
-  return { D: D, parts: parts };
-}
-
-function difficulty(def, opt) {
-  opt = opt || {};
-  const max = opt.maxStates || MAX_STATES;
-  const a = analyze(def, { maxStates: max });
-  if (a.par === null) throw new Error("level " + def.n + " " + def.name + (a.gaveUp ? ": the solver gave up" : ": unsolvable"));
-  if (a.gaveUp) throw new Error("level " + def.n + " " + def.name + ": the state graph is too big to walk (" + a.states + "+ states)");
-  const rel = relevance(def, { par: a.par }, { maxStates: max });
-  for (const u of rel) if (u.tried.some(function (t) { return t.gaveUp; })) throw new Error("level " + def.n + " " + def.name + ": the solver gave up without " + u.ch);
-  const f = formula(a, rel);
-  return { D: f.D, parts: f.parts, a: a, rel: rel };
-}
+/* the whole measure of a level (GEN.difficulty): { D, parts, a (analyze), rel (relevance) }; it throws when a measure
+   gives up or the level can't be solved */
+function difficulty(def, opt) { return GEN.difficulty(def, opt); }
 
 const target = function (D1, n) { return D1 * Math.pow(STEP, n - 1); };
 

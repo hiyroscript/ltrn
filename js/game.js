@@ -1,9 +1,11 @@
 /* ---- game.js ----
    ============================================================================
-   GAME: saved progress, screens (home, Settings, Levels), the overlay cards (pause, cleared, new obstacle), the HUD,
-   input (swipes, arrow keys / WASD) and the turn loop. UI behaviour follows hiyroscript/shkr: the same screens, cards,
-   wipe, hold-to-confirm buttons and arming delay.
-   Every move goes through RULES.move (js/rules.js), the same function the solver (tools/solve.js) plays.
+   GAME: saved progress, screens (home, Settings, Levels), the overlay cards (pause, cleared, new obstacle, a run's
+   summary), the HUD, input (swipes, arrow keys / WASD) and the turn loop; and Infinite Light: its card and difficulty
+   slider on the home screen, the mazes being made for it (by GEN.make, js/gen.js, in a worker: js/gen-worker.js) and
+   its runs. UI behaviour follows hiyroscript/shkr: the same screens, cards, wipe, hold-to-confirm buttons and arming
+   delay.
+   Every move goes through RULES.move (js/rules.js), the same function the solver (js/gen.js) plays.
    ========================================================================== */
 (function () {
   "use strict";
@@ -19,9 +21,14 @@
 
   /* ---------------- saved state ----------------
      sel: the level on the home card; unlocked: the highest level open; rec[n]: { d: cleared, s: best stars (4 = rainbow),
-     b: fewest cells filled, t: attempts }; shake and cards: the two settings */
+     b: fewest cells filled, t: attempts }; shake and cards: the two settings. inf: Infinite Light's { diff: the
+     slider's stop (0 easy, 1 medium, 2 hard), best[diff]: most mazes cleared in one run, total[diff]: mazes cleared
+     ever }; tg[diff]: the difficulty's target as measured from its level (GEN.target), kept so it needn't be measured
+     again (it is checked against the level, GEN.levelKey); pre[diff]: mazes made and not played yet, so the next visit
+     starts with one ready (dropped if the level they were aimed at has changed). A save from before Infinite Light loads
+     with no runs. */
   const KEY = "lightstranslocation.v1";
-  const DEFAULTS = { shake: true, cards: true, sel: 1, unlocked: 1, rec: {} };
+  const DEFAULTS = { shake: true, cards: true, sel: 1, unlocked: 1, rec: {}, inf: { diff: 0, best: [0, 0, 0], total: [0, 0, 0] }, tg: [null, null, null], pre: [[], [], []] };
   let S = loadState();
   function loadState() {
     let raw = {};
@@ -31,7 +38,16 @@
     o.unlocked = Math.max(1, Math.min(N, o.unlocked | 0 || 1)); o.sel = Math.max(1, Math.min(N, o.sel | 0 || 1));
     if (typeof o.rec !== "object" || !o.rec) o.rec = {};
     o.shake = o.shake !== false; o.cards = o.cards !== false;
+    o.inf = infState(o.inf);
+    if (!Array.isArray(o.tg) || o.tg.length !== 3) o.tg = [null, null, null];
+    if (!Array.isArray(o.pre) || o.pre.length !== 3) o.pre = [[], [], []];
+    o.pre = o.pre.map(function (a) { return Array.isArray(a) ? a.filter(function (m) { return m && Array.isArray(m.map) && typeof m.sol === "string" && m.sig; }) : []; });
     return o;
+  }
+  function infState(v) {
+    v = v && typeof v === "object" ? v : {};
+    const three = function (a) { return [0, 1, 2].map(function (i) { return Math.max(0, (Array.isArray(a) ? a[i] : 0) | 0); }); };
+    return { diff: Math.max(0, Math.min(2, v.diff | 0)), best: three(v.best), total: three(v.total) };
   }
   function saveState() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
   function rec(n) { return S.rec[n] || (S.rec[n] = { d: false, s: 0, b: 0, t: 0 }); }
@@ -46,7 +62,11 @@
   function getL(n) { return cache[n] || (cache[n] = R.compile(LEVELS[n - 1])); }
   function obstacleOf(n) { for (const o of OBSTACLES) if (o.lv === n) return o; return null; }
 
-  const G = { mode: "home", n: 1, L: null, st: null, tryN: 1, queue: null, cardUp: false, endAt: 0, ending: null, hintOn: false };
+  /* mode: home, launch, intro (an obstacle card), play, won, inter (between two mazes of a run), over (a run's summary);
+     inf: the Infinite Light run being played (null in a level) */
+  const G = { mode: "home", n: 1, L: null, st: null, tryN: 1, queue: null, cardUp: false, endAt: 0, ending: null, hintOn: false, inf: null };
+  /* the maze being played: a level's definition, or the run's current maze */
+  function curDef() { return G.inf ? G.inf.def : LEVELS[G.n - 1]; }
 
   /* ---------------- canvas views ---------------- */
   const cv = $("#cv");
@@ -60,7 +80,7 @@
     const el = document.getElementById(id);
     if (el) { void el.offsetWidth; el.classList.add("enter"); }
     if (id === "levels") paintLevels();
-    if (id === "home") { paintHome(true); layoutHome(); }
+    if (id === "home") { paintHome(true); paintInf(true); layoutHome(); mkWant(S.inf.diff); }
     if (id === "settings") paintSettings();
   }
   function panelOn() { for (const id of ["settings", "levels"]) if (document.getElementById(id).classList.contains("on")) return id; return ""; }
@@ -165,6 +185,145 @@
   $("#prevBtn").addEventListener("click", function () { browse(-1); });
   $("#nextBtn").addEventListener("click", function () { browse(1); });
 
+  /* Infinite Light's card: the title, the best run at the slider's difficulty, its orb and the slider */
+  const DNAME = ["easy", "medium", "hard"];
+  function paintInf(retitle) {
+    const d = S.inf.diff, b = S.inf.best[d];
+    if (retitle) setLetters($("#infTitle"), "Infinite Light");
+    $("#infBest").innerHTML = b ? "best &nbsp;·&nbsp; <b>" + b + "</b> " + (b === 1 ? "maze" : "mazes") : "no runs yet";
+    $("#diffLbl").textContent = DNAME[d];
+    $("#infOrb").setAttribute("aria-label", "Play Infinite Light, " + DNAME[d]);
+  }
+
+  /* ---------------- the difficulty slider ----------------
+     Three stops (easy, medium, hard) under Infinite Light's orb. Its thumb is a face drawn here in SVG that gets more
+     and more cross the further right it goes: its colour, brows, eyes and mouth all follow the thumb's position p
+     (0..1) continuously between three faces (FACES): grinning with happy closed eyes at easy, grimacing with round
+     eyes, raised brows and clenched teeth at medium, red with a frown, narrowed eyes and brows in a V at hard. It
+     follows the finger or the mouse while dragged and eases into the nearest stop when let go, with a little squash as
+     it lands and a shake when it lands on hard (neither with reduced motion). A tap on the track sends it there; arrow
+     keys, Page Up / Down, Home and End move it while it has the focus. */
+  const FACES = [
+    { top: [255, 226, 110], bot: [246, 174, 40], ink: [104, 64, 4], brow: 0, bIn: 25, bOut: 27, bArc: 2, eY: 41, eW: 9.5, eT: -13, eB: -6.2, tilt: 0, shine: 0,
+      mW: 25, mY: 60, mC: -5, mT: 4, mB: 25, mK: 0.62, teeth: 0.3, lines: 0 },
+    { top: [255, 226, 110], bot: [246, 174, 40], ink: [92, 58, 6], brow: 1, bIn: 18, bOut: 24, bArc: 3, eY: 41, eW: 7.4, eT: -10, eB: 10, tilt: 0, shine: 1,
+      mW: 28, mY: 67, mC: 0, mT: -9, mB: 9, mK: 1, teeth: 1, lines: 1 },
+    { top: [222, 50, 42], bot: [248, 118, 44], ink: [62, 10, 6], brow: 1, bIn: 37, bOut: 25, bArc: -1.5, eY: 45, eW: 8.6, eT: -3.6, eB: 3.6, tilt: 4.2, shine: 0.3,
+      mW: 17, mY: 77, mC: 4, mT: -11, mB: -4.5, mK: 0.62, teeth: 0, lines: 0 }
+  ];
+  const smooth = function (t) { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
+  function faceAt(p) {
+    const t = Math.max(0, Math.min(1, p)) * 2, i = Math.min(1, Math.floor(t)), u = smooth(t - i), a = FACES[i], b = FACES[i + 1], o = {};
+    for (const k in a) o[k] = Array.isArray(a[k]) ? a[k].map(function (v, j) { return v + (b[k][j] - v) * u; }) : a[k] + (b[k] - a[k]) * u;
+    return o;
+  }
+  const rgb = function (c) { return "rgb(" + Math.round(c[0]) + "," + Math.round(c[1]) + "," + Math.round(c[2]) + ")"; };
+  const fx = function (v) { return Math.round(v * 100) / 100; };
+  function face(svg) {
+    svg.innerHTML = '<defs><radialGradient id="faceG" cx="38%" cy="28%" r="80%"><stop offset="0"/><stop offset="1"/></radialGradient>' +
+      '<clipPath id="faceM"><path/></clipPath></defs>' +
+      '<circle cx="50" cy="50" r="53" fill="#fff"/><circle cx="50" cy="50" r="48" fill="url(#faceG)"/>' +
+      '<path class="fb" fill="none" stroke-width="5.4" stroke-linecap="round"/><path class="fb" fill="none" stroke-width="5.4" stroke-linecap="round"/>' +
+      '<path class="fe"/><path class="fe"/><circle class="fs" r="2.5" fill="#fff"/><circle class="fs" r="2.5" fill="#fff"/>' +
+      '<path class="fm"/><g clip-path="url(#faceM)"><rect class="ft" x="0" width="100" fill="#fff"/><path class="fl" fill="none" stroke-width="2.2"/></g>' +
+      '<path class="fo" fill="none" stroke-width="3" stroke-linejoin="round"/>';
+    const q = function (s) { return $$(s, svg); }, stops = q("stop"), brows = q(".fb"), eyes = q(".fe"), shines = q(".fs");
+    const mouth = q(".fm")[0], clip = q("#faceM path")[0], teeth = q(".ft")[0], lines = q(".fl")[0], outline = q(".fo")[0];
+    return function draw(p) {
+      const f = faceAt(p), ink = rgb(f.ink);
+      stops[0].setAttribute("stop-color", rgb(f.top)); stops[1].setAttribute("stop-color", rgb(f.bot));
+      [-1, 1].forEach(function (sd, i) {
+        /* sd: -1 the left eye, 1 the right; its inner corner (towards the nose) sinks by tilt when cross */
+        const cx = 50 + sd * 16, ox = cx + sd * 10, ix = cx - sd * 9, top = Math.min(f.bIn, f.bOut) - f.bArc;
+        brows[i].setAttribute("d", "M" + fx(ox) + " " + fx(f.bOut) + "Q" + fx((ox + ix) / 2) + " " + fx(top) + " " + fx(ix) + " " + fx(f.bIn));
+        brows[i].setAttribute("stroke", ink); brows[i].setAttribute("opacity", fx(f.brow));
+        const yl = f.eY + (sd > 0 ? f.tilt : 0), yr = f.eY + (sd < 0 ? f.tilt : 0), ym = f.eY + f.tilt / 2, k = f.eW * 0.55;
+        eyes[i].setAttribute("d", "M" + fx(cx - f.eW) + " " + fx(yl) + "C" + fx(cx - k) + " " + fx(ym + f.eT) + " " + fx(cx + k) + " " + fx(ym + f.eT) + " " + fx(cx + f.eW) + " " + fx(yr) +
+          "C" + fx(cx + k) + " " + fx(ym + f.eB) + " " + fx(cx - k) + " " + fx(ym + f.eB) + " " + fx(cx - f.eW) + " " + fx(yl) + "Z");
+        eyes[i].setAttribute("fill", ink);
+        shines[i].setAttribute("cx", fx(cx - f.eW * 0.32)); shines[i].setAttribute("cy", fx(ym + f.eT * 0.38)); shines[i].setAttribute("opacity", fx(f.shine));
+      });
+      const y0 = f.mY + f.mC, k = f.mW * f.mK, d = "M" + fx(50 - f.mW) + " " + fx(y0) + "C" + fx(50 - k) + " " + fx(f.mY + f.mT) + " " + fx(50 + k) + " " + fx(f.mY + f.mT) + " " + fx(50 + f.mW) + " " + fx(y0) +
+        "C" + fx(50 + k) + " " + fx(f.mY + f.mB) + " " + fx(50 - k) + " " + fx(f.mY + f.mB) + " " + fx(50 - f.mW) + " " + fx(y0) + "Z";
+      mouth.setAttribute("d", d); mouth.setAttribute("fill", ink); clip.setAttribute("d", d);
+      outline.setAttribute("d", d); outline.setAttribute("stroke", ink);
+      /* the teeth: a band along the top of the grin, the whole of the grimace, gone in the frown */
+      const mt = Math.min(y0, f.mY + 0.75 * f.mT + 0.25 * f.mC), mb = Math.max(y0, f.mY + 0.75 * f.mB + 0.25 * f.mC), mid = (mt + mb) / 2;
+      teeth.setAttribute("y", fx(mt - 2)); teeth.setAttribute("height", fx(Math.max(0, f.teeth * (mb - mt) + 2 * f.teeth)));
+      let ld = "M" + fx(50 - f.mW) + " " + fx(mid) + "H" + fx(50 + f.mW);
+      for (let j = -2; j <= 2; j++) ld += "M" + fx(50 + j * f.mW * 0.36) + " " + fx(mt - 2) + "V" + fx(mb + 2);
+      lines.setAttribute("d", ld); lines.setAttribute("stroke", ink); lines.setAttribute("stroke-opacity", fx(f.lines));
+      return rgb(f.bot.map(function (v, j) { return (v + f.top[j]) / 2; }));
+    };
+  }
+  const slider = (function () {
+    const el = $("#diffSl"), svg = $(".face", el), dots = $$(".dsl-track s", el), draw = face(svg);
+    let v = S.inf.diff, p = v / 2, to = p, drag = null, sq = 0, sqv = 0, shakeT = -9, raf = 0, last = 0, landing = false;
+    function paint() {
+      const c = draw(p), t = now() - shakeT, rot = RM || t > 0.5 ? 0 : Math.sin(t * 44) * 9 * (1 - t / 0.5);
+      el.style.setProperty("--p", fx(p)); el.style.setProperty("--fc", c);
+      svg.style.transform = "rotate(" + fx(rot) + "deg) scale(" + fx(1 + sq * 0.14) + "," + fx(1 - sq * 0.14) + ")";
+      dots.forEach(function (d, i) { d.classList.toggle("on", p >= i / 2 - 0.01); });
+    }
+    function aria() { el.setAttribute("aria-valuenow", v); el.setAttribute("aria-valuetext", DNAME[v]); }
+    function tick() {
+      const t = now(), dt = Math.min(0.05, t - last); last = t; raf = 0;
+      if (!drag) {
+        p += (to - p) * Math.min(1, dt * (RM ? 30 : 16));
+        if (Math.abs(to - p) < 0.002) { p = to; if (landing) { landing = false; if (!RM) { sqv = 5.5; if (v === 2) shakeT = t; } } }
+      }
+      /* the squash: a spring that is kicked as the thumb lands on a stop */
+      sqv += (-sq * 260 - sqv * 16) * dt; sq += sqv * dt;
+      if (Math.abs(sq) < 0.001 && Math.abs(sqv) < 0.01) { sq = 0; sqv = 0; }
+      paint();
+      if (drag || p !== to || sq || t - shakeT < 0.5) raf = requestAnimationFrame(tick);
+    }
+    function go() { if (!raf) { last = now(); raf = requestAnimationFrame(tick); } }
+    /* move to stop nv (animated, or at once), and take it as the difficulty */
+    function set(nv, animate) {
+      nv = Math.max(0, Math.min(2, nv)); to = nv / 2; landing = true;
+      if (!animate) { p = to; landing = false; }
+      if (nv !== v) { v = nv; S.inf.diff = v; saveState(); aria(); paintInf(false); mkWant(v); }
+      go(); paint();
+    }
+    const at = function (x) { const r = el.getBoundingClientRect(), th = r.height; return Math.max(0, Math.min(1, (x - r.left - th / 2) / Math.max(1, r.width - th))); };
+    el.addEventListener("pointerdown", function (e) {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      /* (the browser gives it the focus itself, so the focus ring shows only for the keyboard) */
+      drag = { id: e.pointerId, x: e.clientX, moved: false, from: p, grab: Math.abs(at(e.clientX) - p) < 0.18 };
+      try { el.setPointerCapture(e.pointerId); } catch (err) {}
+      el.classList.add("drag");
+      /* a press on the track away from the thumb: the thumb comes to the finger */
+      if (!drag.grab) { to = at(e.clientX); drag.target = true; }
+      go();
+    });
+    el.addEventListener("pointermove", function (e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      if (Math.abs(e.clientX - drag.x) > 3) drag.moved = true;
+      if (drag.grab) p = Math.max(0, Math.min(1, drag.from + (e.clientX - drag.x) / Math.max(1, el.getBoundingClientRect().width - el.getBoundingClientRect().height)));
+      else { to = at(e.clientX); p += (to - p) * 0.5; }
+      go();
+    });
+    const end = function (e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      drag = null; el.classList.remove("drag");
+      set(Math.round((to !== p && !e.type.endsWith("cancel") ? (p + to) / 2 : p) * 2), true);
+    };
+    el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+    el.addEventListener("keydown", function (e) {
+      const k = e.key;
+      let nv = null;
+      if (k === "ArrowLeft" || k === "ArrowDown" || k === "PageDown") nv = v - 1;
+      else if (k === "ArrowRight" || k === "ArrowUp" || k === "PageUp") nv = v + 1;
+      else if (k === "Home") nv = 0; else if (k === "End") nv = 2;
+      if (nv === null) return;
+      e.preventDefault(); e.stopPropagation();
+      set(nv, true);
+    });
+    aria(); paint();
+    return { set: set, value: function () { return v; } };
+  })();
+
   /* the demo behind the home card: a strip of maze along the bottom where the stickman runs a loop of moves, played
      by the real rules */
   const HD = { L: null, st: null, i: 0, wait: 0.8 };
@@ -185,28 +344,28 @@
     if (!HD.L) return;
     /* the strip's floor row sits just above the footer; the ink of its bottom wall runs on under the footer */
     const W = window.innerWidth, H = window.innerHeight;
-    const cs = Math.min(44, Math.floor(W / (HD.L.W - 0.6)));
+    /* on a short screen (a phone on its side) the strip gets smaller, to leave the cards room */
+    const cs = Math.min(44, Math.floor(W / (HD.L.W - 0.6)), Math.max(16, Math.floor(H * 0.055)));
     const foot = $("#homeFoot").getBoundingClientRect(), footTop = foot.height ? foot.top : H - 70;
     const y = Math.round(footTop - 6 - (HD.L.H - 1) * cs);
     homeView.setArea({ x: (W - cs * HD.L.W) / 2, y: y, w: cs * HD.L.W, h: cs * HD.L.H });
     document.documentElement.style.setProperty("--demo-h", Math.max(0, H - y - (H - footTop) - 10) + "px");
   }
   function startHome() {
-    G.mode = "home"; G.queue = null; G.ending = null;
-    $("#hud").classList.remove("on"); hint(false); toast(null);
+    G.mode = "home"; G.queue = null; G.ending = null; G.inf = null;
+    $("#hud").classList.remove("on"); hint(false); toast(null); popOff(); interlude(null);
     homeDemoReset();
   }
 
-  /* the wipe: a black disc grows from (cx, cy) over the screen; fn runs under it, then it fades */
-  function wipe(cx, cy, fn) {
+  /* the wipe: a black disc grows from (cx, cy) over the screen; fn runs under it, then it fades. With hold, fn is
+     handed a function to call when the wipe may fade (it waits for the next maze of a run) */
+  function wipe(cx, cy, fn, hold) {
     const w = $("#wipe"), W = window.innerWidth, H = window.innerHeight;
     const far = Math.max(Math.hypot(cx, cy), Math.hypot(W - cx, cy), Math.hypot(cx, H - cy), Math.hypot(W - cx, H - cy));
     w.style.left = (cx - 5) + "px"; w.style.top = (cy - 5) + "px"; w.style.setProperty("--sc", Math.ceil(far / 5) + "");
     w.classList.remove("go", "fade"); void w.offsetWidth; w.classList.add("go");
-    setTimeout(function () {
-      fn();
-      w.classList.add("fade"); setTimeout(function () { w.classList.remove("go", "fade"); }, 340);
-    }, RM ? 120 : 500);
+    const fade = function () { w.classList.add("fade"); setTimeout(function () { w.classList.remove("go", "fade"); }, 340); };
+    setTimeout(function () { if (hold) fn(fade); else { fn(); fade(); } }, RM ? 120 : 500);
   }
   function orbCentre(el) { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }
   function launch() {
@@ -216,6 +375,123 @@
     wipe(c[0], c[1], function () { show(""); startLevel(S.sel, true); });
   }
   $("#startOrb").addEventListener("click", launch);
+
+  /* ---------------- Infinite Light: making mazes ----------------
+     GEN.make (js/gen.js) makes each maze in a worker (js/gen-worker.js), so a frame is never held up; up to PAR of them
+     at once on a phone or computer with the cores for it (a hard maze takes a while to find). Where a worker can't be
+     had (most browsers won't start one for a page opened from file://) the same job runs on this thread instead, a few
+     milliseconds at a time in the gaps between frames, one maze at a time. Up to BUF mazes are kept ready for the
+     difficulty being played (or picked on the home screen), and the next is begun as soon as one is taken, so the next
+     maze is almost always there when the chest opens. Changing the difficulty stops the mazes being made and starts on
+     the new difficulty (mazes already made for the other one are kept for it). */
+  const BUF = 2, SLICE = 11;
+  const PAR = Math.max(1, Math.min(BUF, ((navigator.hardwareConcurrency || 2) - 1)));
+  const MK = { ready: [[], [], []], jobs: [], slice: false, want: -1, id: 0, since: [{}, {}, {}], wait: null };
+  GEN.DIFFS.forEach(function (d, i) {
+    GEN.setTarget(i, S.tg[i]);
+    /* the mazes left over from last time, if they were aimed at the level as it is now */
+    MK.ready[i] = S.pre[i].filter(function (m) { return m.key === GEN.levelKey(i); }).slice(0, BUF);
+  });
+  function keepReady() { S.pre = MK.ready.map(function (a) { return a.map(function (m) { return { map: m.map, par: m.par, sol: m.sol, D: m.D, parts: m.parts, err: m.err, band: m.band, kinds: m.kinds, seed: m.seed, sig: m.sig, key: m.key }; }); }); saveState(); }
+  const rand32 = function () {
+    try { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] >>> 0 || 1; } catch (e) { return (Math.random() * 4294967296) >>> 0 || 1; }
+  };
+  function saveTarget(d, t) { if (t && (!S.tg[d] || S.tg[d].key !== t.key)) { S.tg[d] = t; saveState(); } }
+  /* what to ask GEN.make for: a fresh seed, weights that favour the kinds not seen for a while, the mazes to stay
+     unlike (the run's last 50, and those already made or being made), and the screen's shape */
+  function mkOrder(d) {
+    const run = G.inf && G.inf.diff === d ? G.inf : null, recent = (run ? run.sigs : []).concat(MK.ready[d].map(function (m) { return m.sig; }));
+    const weights = {};
+    for (const k of GEN.KINDS) { const n = MK.since[d][k]; weights[k] = Math.pow((n === undefined ? 5 : n) + 1, 2); }
+    const W = window.innerWidth, H = window.innerHeight, pad = Math.max(12, Math.min(32, W * 0.034)), aw = W - pad * 2, ah = H - 128;
+    return { diff: d, seed: rand32(), weights: weights, recent: recent.slice(-3), avoid: recent.slice(-50),
+      landscape: aw > ah * 1.15, maxW: Math.max(9, Math.floor(aw / 22)), maxH: Math.max(9, Math.floor(ah / 22)) };
+  }
+  function mkStart(d, o) {
+    o = o || mkOrder(d);
+    const job = { id: ++MK.id, o: o, p: null, at: performance.now(), w: null, live: false };
+    MK.jobs.push(job);
+    if (!MK.slice) {
+      try { job.w = new Worker("js/gen-worker.js"); } catch (e) { job.w = null; MK.slice = true; }
+    }
+    if (job.w) {
+      const w = job.w;
+      w.onmessage = function (e) {
+        const m = e.data || {};
+        if (MK.jobs.indexOf(job) < 0) return;
+        if (m.t === "ready") job.live = true;
+        else if (m.t === "target") saveTarget(m.diff, m.target);
+        else if (m.t === "progress") { job.p = m.p; mkProgress(); }
+        else if (m.t === "done") mkDone(job, m.maze, m.ms);
+        else if (m.t === "error") mkFail(job, m.msg);
+      };
+      /* no worker after all (an error before it said it was ready, or no word from it): every job runs here */
+      const giveUp = function () {
+        if (job.live || MK.jobs.indexOf(job) < 0) return;
+        MK.slice = true; mkDrop(job); mkStart(d, o);
+      };
+      w.onerror = function (e) { if (e && e.preventDefault) e.preventDefault(); if (!job.live) giveUp(); else mkFail(job, e && e.message); };
+      setTimeout(giveUp, 5000);
+      w.postMessage({ t: "targets", targets: S.tg });
+      w.postMessage({ t: "make", id: job.id, o: o });
+      return;
+    }
+    /* on this thread (one job at a time: the others wait their turn), run a slice at a time by mkSlice */
+    if (MK.jobs.some(function (j) { return j !== job && j.it; })) { mkDrop(job); return; }
+    job.it = GEN.makeG(o);
+    o.progress = function (p) { job.p = p; mkProgress(); };
+  }
+  /* the job on this thread runs from the frame loop, after the frame is drawn, up to SLICE ms into the frame (2 ms at
+     least, so it gets on even when drawing takes the whole frame): frames are never late, and none of the frame's spare
+     time is lost. A hidden page has no frames, so it waits (a worker doesn't) */
+  function mkSlice(frameAt) {
+    const job = MK.jobs.filter(function (j) { return j.it; })[0];
+    if (!job) return;
+    const until = Math.max(performance.now() + 2, frameAt + SLICE);
+    let r;
+    try { do { r = job.it.next(); } while (!r.done && performance.now() < until); }
+    catch (e) { mkFail(job, e && e.message); return; }
+    if (r.done) { job.it = null; saveTarget(job.o.diff, GEN.targetKnown(job.o.diff)); mkDone(job, r.value, Math.round(performance.now() - job.at)); }
+  }
+  function mkDrop(job) {
+    const i = MK.jobs.indexOf(job);
+    if (i >= 0) MK.jobs.splice(i, 1);
+    if (job.w) { try { job.w.terminate(); } catch (e) {} job.w = null; }
+  }
+  function mkDone(job, maze, ms) {
+    if (MK.jobs.indexOf(job) < 0) return;
+    mkDrop(job);
+    const d = job.o.diff;
+    maze.ms = ms; maze.key = GEN.levelKey(d);
+    MK.ready[d].push(maze); keepReady();
+    /* the kinds it brings count as seen; every other kind has waited one maze longer */
+    for (const k of GEN.KINDS) MK.since[d][k] = maze.kinds.indexOf(k) >= 0 ? 0 : (MK.since[d][k] === undefined ? 5 : MK.since[d][k]) + 1;
+    if (window.__LT) (window.__LT.made = window.__LT.made || []).push({ diff: d, ms: ms, D: maze.D, err: maze.err, band: maze.band, tries: maze.tries, evals: maze.evals, slice: MK.slice });
+    if (MK.wait && MK.wait.d === d) { const f = MK.wait.fn; MK.wait = null; f(); }
+    mkPump();
+  }
+  function mkFail(job, msg) {
+    if (MK.jobs.indexOf(job) < 0) return;
+    mkDrop(job);
+    if (window.console) console.warn("Infinite Light: a maze failed to be made, trying another (" + msg + ")");
+    setTimeout(mkPump, 200);
+  }
+  function mkProgress() { if (MK.wait) paintWait(); }
+  /* the difficulty to keep mazes ready for (-1: none for now) */
+  function mkWant(d) { MK.want = d; mkPump(); }
+  function mkPump() {
+    const d = MK.want;
+    if (d >= 0) MK.jobs.slice().forEach(function (j) { if (j.o.diff !== d) mkDrop(j); });
+    if (d < 0) return;
+    /* as many at once as there is room for (one, once jobs run on this thread: that can turn out on the way) */
+    while (MK.jobs.length < (MK.slice ? 1 : PAR) && MK.ready[d].length + MK.jobs.length < BUF) {
+      const n = MK.jobs.length;
+      mkStart(d);
+      if (MK.jobs.length <= n) break;
+    }
+  }
+  /* the next maze for difficulty d, or null if none is ready yet */
+  function mkTake(d) { const m = MK.ready[d].shift() || null; if (m) keepReady(); mkPump(); return m; }
 
   /* ---------------- Levels + Settings ---------------- */
   function paintLevels() {
@@ -243,8 +519,8 @@
   $("#shakeSw").addEventListener("click", function () { S.shake = !S.shake; view.shakeOn = S.shake; paintSettings(); saveState(); });
   $("#cardSw").addEventListener("click", function () { S.cards = !S.cards; paintSettings(); saveState(); });
   $("#resetBtn").addEventListener("click", function () {
-    showCard({ eyebrow: "settings", title: "Reset everything?", body: "All unlocks, stars, best counts and attempts will be cleared.",
-      acts: [{ t: "reset", danger: true, fn: function () { S = loadState(); S.rec = {}; S.unlocked = 1; S.sel = 1; saveState(); hideCard(); paintSettings(); } },
+    showCard({ eyebrow: "settings", title: "Reset everything?", body: "All unlocks, stars, best counts and attempts will be cleared, and Infinite Light's best runs and maze counts.",
+      acts: [{ t: "reset", danger: true, fn: function () { S = loadState(); S.rec = {}; S.unlocked = 1; S.sel = 1; S.inf = infState(null); saveState(); hideCard(); paintSettings(); slider.set(0, false); } },
         { t: "cancel", fn: hideCard }] });
   });
 
@@ -265,8 +541,9 @@
     hintEl.classList.toggle("off", !on);
   }
   function paintHud() {
-    const def = LEVELS[G.n - 1];
-    $("#hudLevel").innerHTML = "level <b>" + pad2(G.n) + "</b> &nbsp;·&nbsp; " + esc(def.name);
+    const def = curDef();
+    $("#hudLevel").innerHTML = G.inf ? "infinite · " + DNAME[G.inf.diff] + " &nbsp;·&nbsp; maze <b>" + pad2(G.inf.n) + '</b><span class="nm"> &nbsp;·&nbsp; ' + esc(def.name) + "</span>"
+      : "level <b>" + pad2(G.n) + "</b> &nbsp;·&nbsp; " + esc(def.name);
     $("#hudTry").innerHTML = "attempt <b>" + G.tryN + "</b>";
     paintFill(true);
   }
@@ -275,7 +552,7 @@
     const used = view.vs ? countUsed(view.vs) : 0;
     if (used === shownUsed && !force) return;
     shownUsed = used;
-    const def = LEVELS[G.n - 1], s = R.starsFor(def.par, used);
+    const def = curDef(), s = R.starsFor(def.par, used);
     $("#hudFill").innerHTML = "filled <b>" + used + "</b>";
     $("#hudStars").innerHTML = starsHTML(s) + "<em>min <b>" + def.par + "</b></em>";
   }
@@ -297,13 +574,14 @@
     beginRun(first);
   }
   function beginRun(first) {
-    const r = rec(G.n);
-    r.t++; saveState(); G.tryN = r.t;
+    if (G.inf) G.tryN = ++G.inf.tryN;
+    else { const r = rec(G.n); r.t++; saveState(); G.tryN = r.t; }
     G.st = R.newState(G.L); G.queue = null; G.ending = null;
     view.setLevel(G.L, G.st);
-    hint(G.n <= 2 && !r.d);
+    /* the first levels' hints and the obstacle cards are the levels' alone */
+    hint(!G.inf && G.n <= 2 && !rec(G.n).d);
     layoutGame(); paintHud(); toast(null);
-    const ob = first ? obstacleOf(G.n) : null;
+    const ob = first && !G.inf ? obstacleOf(G.n) : null;
     if (ob && S.cards) { G.mode = "intro"; obstacleCard(ob); }
     else G.mode = "play";
   }
@@ -351,7 +629,7 @@
     view.play(pre, ev, s1, function () { afterMove(s1); });
   }
   function afterMove(st) {
-    if (st.won) { win(); return; }
+    if (st.won) { if (G.inf) winInf(); else win(); return; }
     if (st.dead) { died(st.dead); return; }
     /* nothing left to do? (every swipe is a no-op) */
     let any = false;
@@ -386,9 +664,127 @@
   }
   function goHome() { show("home"); startHome(); }
 
+  /* ---------------- Infinite Light: a run ----------------
+     The orb opens a run at the slider's difficulty: maze after maze, each one new, until the player quits. A maze
+     plays exactly like a level (the same rules, input, deaths and restarts of the maze in hand), only with no obstacle
+     cards and no hints. Reaching the chest shows the result for a moment, then the wipe closes from the chest and
+     opens on the next maze, its number and name shown in between (or the light breathing, if it isn't made yet). */
+  function newRun(d) { return { diff: d, n: 0, cleared: 0, stars: 0, rainbows: 0, sigs: [], names: [], def: null, maze: null, tryN: 0, best: false }; }
+  function launchInf() {
+    if (G.mode !== "home") return;
+    const c = orbCentre($("#infOrb")), d = S.inf.diff;
+    G.mode = "launch"; G.inf = newRun(d); mkWant(d);
+    wipe(c[0], c[1], function (fade) { show(""); nextMaze(fade); }, true);
+  }
+  $("#infOrb").addEventListener("click", launchInf);
+  /* under the wipe: take the next maze (or wait for it), show its number and name, then start it and let the wipe go */
+  function nextMaze(fade) {
+    const run = G.inf;
+    if (!run) { fade(); return; }
+    G.mode = "inter"; G.L = null; popOff(); toast(null); hint(false);
+    $("#hud").classList.remove("on");
+    const m = mkTake(run.diff);
+    if (!m) {
+      interlude("wait"); run.fade = fade;
+      MK.wait = { d: run.diff, fn: function () { if (G.inf === run && G.mode === "inter") nextMaze(fade); } };
+      return;
+    }
+    run.n++; run.maze = m;
+    m.name = GEN.name(m.seed, run.names); run.names.push(m.name);
+    run.sigs.push(m.sig); if (run.sigs.length > 50) run.sigs.shift();
+    run.def = { name: m.name, map: m.map, par: m.par, sol: m.sol };
+    interlude("show");
+    setTimeout(function () {
+      if (G.inf !== run) return;
+      G.L = R.compile(run.def); run.tryN = 0;
+      $("#hud").classList.add("on"); view.shakeOn = S.shake;
+      beginRun(false);
+      interlude(null, true); fade();
+    }, RM ? 450 : 1050);
+  }
+  /* the interlude over the wipe: "show" the next maze's number and name, "wait" while it is being made, null to go */
+  const ilEl = $("#interlude");
+  function interlude(what, out) {
+    if (!what) {
+      if (out && ilEl.classList.contains("on")) { ilEl.classList.add("out"); setTimeout(function () { ilEl.classList.remove("on", "out", "wait"); }, 320); }
+      else ilEl.classList.remove("on", "out", "wait");
+      return;
+    }
+    const run = G.inf;
+    ilEl.classList.remove("out");
+    ilEl.classList.toggle("wait", what === "wait");
+    if (what === "show") { $("#ilTag").textContent = "maze " + pad2(run.n) + "  ·  " + DNAME[run.diff]; setLetters($("#ilTitle"), run.def.name); }
+    else { $("#ilTag").textContent = "maze " + pad2(run.n + 1) + "  ·  " + DNAME[run.diff]; $("#ilTitle").innerHTML = ""; paintWait(); }
+    if (!ilEl.classList.contains("on")) { ilEl.classList.add("on"); }
+  }
+  /* while it waits, the run can be ended (the chip, or Esc) */
+  function quitWaiting() {
+    const run = G.inf;
+    if (!run || G.mode !== "inter" || !MK.wait) return;
+    MK.wait = null; interlude(null, true);
+    if (run.fade) run.fade();
+    endRun();
+  }
+  $("#ilQuit").addEventListener("click", quitWaiting);
+  function paintWait() {
+    let n = 0; for (const j of MK.jobs) if (j.p && j.p.evals) n += j.p.evals;
+    $("#ilMsg").textContent = n ? "shaping the next maze  ·  " + n + " tried" : "shaping the next maze";
+  }
+  /* the result of a maze, for a moment over the HUD */
+  const popEl = $("#pop");
+  let popT = 0;
+  function popOn(stars, used, par) {
+    clearTimeout(popT);
+    popEl.innerHTML = starsHTML(stars) + "<span>filled <b>" + used + "</b> &nbsp;·&nbsp; min <b>" + par + "</b>" + (stars === 4 ? " &nbsp;·&nbsp; rainbow" : "") + "</span>";
+    popEl.classList.add("on");
+    popT = setTimeout(popOff, 1300);
+  }
+  function popOff() { clearTimeout(popT); popEl.classList.remove("on"); }
+  function winInf() {
+    G.mode = "won"; G.ending = "won";
+    const run = G.inf, d = run.diff, used = G.st.used, stars = R.starsFor(run.def.par, used);
+    run.cleared++; run.stars += Math.min(3, stars); if (stars === 4) run.rainbows++;
+    S.inf.total[d]++;
+    if (run.cleared > S.inf.best[d]) { S.inf.best[d] = run.cleared; run.best = true; }
+    saveState();
+    setTimeout(function () { if (G.inf === run && G.mode === "won") popOn(stars, used, run.def.par); }, RM ? 200 : 650);
+    setTimeout(function () {
+      if (G.inf !== run || G.mode !== "won") return;
+      const c = view.cellCentre(G.L.chest);
+      wipe(c[0], c[1], function (fade) { if (G.inf === run) nextMaze(fade); else fade(); }, true);
+    }, RM ? 1300 : 1900);
+  }
+  function pauseInf() {
+    const run = G.inf;
+    showCard({ eyebrow: "maze " + pad2(run.n) + "  ·  attempt " + G.tryN, title: "Paused",
+      stats: [[run.cleared, run.cleared === 1 ? "maze cleared" : "mazes cleared"], [run.stars, "stars"], [DNAME[run.diff], "difficulty"]],
+      acts: [{ t: "resume", solid: true, fn: function () { hideCard(); } },
+        { t: "restart", fn: function () { hideCard(); beginRun(false); } },
+        { t: "quit", hold: true, fn: function () { hideCard(); endRun(); } }] });
+  }
+  /* quitting ends the run (its best was saved as it went): a summary, then home or another run */
+  function endRun() {
+    const run = G.inf;
+    if (!run) return;
+    G.mode = "over"; G.ending = "over"; popOff();
+    const d = run.diff, best = S.inf.best[d];
+    showCard({ eyebrow: "infinite light  ·  " + DNAME[d], title: run.best && run.cleared ? "New best" : "Run over",
+      stats: [[run.cleared, run.cleared === 1 ? "maze cleared" : "mazes cleared"], [run.rainbows, run.rainbows === 1 ? "rainbow" : "rainbows"], [best, "best"]],
+      after: '<div class="bands">' + esc((run.cleared ? run.stars + (run.stars === 1 ? " star" : " stars") + " this run" : "No maze cleared this run") + " · " +
+        S.inf.total[d] + " " + DNAME[d] + (S.inf.total[d] === 1 ? " maze" : " mazes") + " cleared in all") + "</div>",
+      acts: [{ t: "again", solid: true, fn: function () { hideCard(); again(); } },
+        { t: "home", fn: function () { hideCard(); goHome(); } }] });
+  }
+  function again() {
+    const d = G.inf ? G.inf.diff : S.inf.diff;
+    G.inf = newRun(d); G.mode = "launch"; mkWant(d);
+    wipe(window.innerWidth / 2, window.innerHeight / 2, function (fade) { nextMaze(fade); }, true);
+  }
+
   /* ---------------- pause ---------------- */
   function pauseGame() {
     if (G.mode !== "play" || G.cardUp) return;
+    if (G.inf) { pauseInf(); return; }
     showCard({ eyebrow: "level " + pad2(G.n) + "  ·  attempt " + G.tryN, title: "Paused",
       acts: [{ t: "resume", solid: true, fn: function () { hideCard(); } },
         { t: "restart", fn: function () { hideCard(); beginRun(false); } },
@@ -401,7 +797,7 @@
     const c = e.code;
     if (c === "Escape") {
       if (G.cardUp) { if (G.mode === "play") hideCard(); return; }
-      if (G.mode === "play") pauseGame(); else if (panelOn()) show("home");
+      if (G.mode === "play") pauseGame(); else if (G.mode === "inter") quitWaiting(); else if (panelOn()) show("home");
       return;
     }
     if (G.cardUp) {
@@ -415,7 +811,9 @@
       if (KDIR[c] !== undefined) { e.preventDefault(); if (!e.repeat) tryMove(KDIR[c]); }
       else if (c === "KeyR" && !e.repeat) beginRun(false);
     } else if (G.mode === "home" && $("#home").classList.contains("on")) {
-      if (c === "Enter" || c === "Space") { e.preventDefault(); launch(); }
+      /* Enter / Space play what has the focus: Infinite Light from its card, else the selected level */
+      const f = document.activeElement;
+      if (c === "Enter" || c === "Space") { e.preventDefault(); if (f && $("#cardInf").contains(f)) launchInf(); else launch(); }
       else if (c === "ArrowLeft") browse(-1); else if (c === "ArrowRight") browse(1);
     }
   });
@@ -442,9 +840,10 @@
   let last = now();
   function loop() {
     requestAnimationFrame(loop);
-    const t = now(), dt = Math.min(0.05, Math.max(0.001, t - last)); last = t;
+    const at = performance.now(), t = at / 1000, dt = Math.min(0.05, Math.max(0.001, t - last)); last = t;
     if (G.mode === "home" || G.mode === "launch") { homeDemoTick(dt); homeView.frame(dt, t); }
-    else { view.frame(dt, t); paintFill(false); }
+    else { view.frame(dt, t); if (curDef() && G.L) paintFill(false); }
+    if (MK.slice) mkSlice(at);
   }
 
   /* ---------------- boot ---------------- */
@@ -459,6 +858,6 @@
   startHome(); show("home");
   requestAnimationFrame(loop);
   /* a handle for tests and the console */
-  window.__LT = { G: G, S: function () { return S; }, startLevel: startLevel, tryMove: tryMove, show: show, goHome: goHome,
+  window.__LT = { G: G, S: function () { return S; }, startLevel: startLevel, tryMove: tryMove, show: show, goHome: goHome, MK: MK, mkTake: mkTake, mkWant: mkWant, slider: slider, launchInf: launchInf, endRun: endRun,
     hideCard: hideCard, view: view, N: N, setS: function (o) { S = Object.assign(loadState(), o); saveState(); paintHome(true); return S; } };
 })();

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no,maximum-scale=1">
 <meta name="theme-color" content="#F4F6F8">
-<meta name="description" content="Light's Translocation: a wall-walking maze game. Dash until you hit a wall, dive through walls, never cross your own trail.">
+<meta name="description" content="Light's Translocation: a wall-walking maze game. Dash until you hit a wall, dive through walls, never cross your own trail. 30 levels, and Infinite Light: an endless run of new mazes.">
 <title>Light's Translocation</title>
 <link rel="stylesheet" href="css/style.css">
 </head>
@@ -22,17 +22,33 @@
       </nav>
     </header>
     <main class="mid">
-      <section class="hcard" id="cardLv" role="region" aria-label="Levels">
-        <span class="tag" id="lvTag">level 01</span>
-        <h1 class="title" id="title"></h1>
-        <div class="stars" id="homeStars"></div>
-        <div class="play-row">
-          <button class="arrow" id="prevBtn" aria-label="Previous level"></button>
-          <button class="pulse" id="startOrb" aria-label="Play"><i></i><b></b><u aria-hidden="true"></u></button>
-          <button class="arrow next" id="nextBtn" aria-label="Next level"></button>
-        </div>
-        <span class="tag" id="startLbl">play</span>
-      </section>
+      <div class="halves">
+        <section class="hcard" id="cardInf" role="region" aria-label="Infinite Light">
+          <span class="tag" id="infTag">infinite light</span>
+          <div class="tbox"><h2 class="title" id="infTitle"></h2></div>
+          <div class="best" id="infBest">no runs yet</div>
+          <div class="play-row">
+            <button class="pulse" id="infOrb" aria-label="Play Infinite Light, easy"><i></i><b></b><u aria-hidden="true"></u></button>
+          </div>
+          <div class="dsl" id="diffSl" role="slider" tabindex="0" aria-label="Difficulty" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" aria-valuetext="easy">
+            <div class="dsl-track" aria-hidden="true"><i class="dsl-fill"></i><s></s><s></s><s></s></div>
+            <div class="dsl-thumb" aria-hidden="true"><svg class="face" viewBox="-6 -6 112 112"></svg></div>
+          </div>
+          <span class="tag" id="diffLbl">easy</span>
+        </section>
+        <div class="divider" aria-hidden="true"></div>
+        <section class="hcard" id="cardLv" role="region" aria-label="Levels">
+          <span class="tag" id="lvTag">level 01</span>
+          <div class="tbox"><h1 class="title" id="title"></h1></div>
+          <div class="stars" id="homeStars"></div>
+          <div class="play-row">
+            <button class="arrow" id="prevBtn" aria-label="Previous level"></button>
+            <button class="pulse" id="startOrb" aria-label="Play"><i></i><b></b><u aria-hidden="true"></u></button>
+            <button class="arrow next" id="nextBtn" aria-label="Next level"></button>
+          </div>
+          <span class="tag" id="startLbl">play</span>
+        </section>
+      </div>
     </main>
     <footer class="bar" id="homeFoot">
       <button class="chip" data-go="levels">levels</button>
@@ -57,8 +73,8 @@
         <div class="lbl"><b>Obstacle cards</b><span>Show a card with a live preview when a level brings in a new obstacle.</span></div>
         <div class="set-ctl"><button class="sw" id="cardSw" aria-pressed="true" aria-label="Obstacle cards"></button></div>
       </div>
-      <div class="set-row one">
-        <div class="lbl"><b>Reset progress</b></div>
+      <div class="set-row">
+        <div class="lbl"><b>Reset progress</b><span>Clears level unlocks, stars and attempts, and Infinite Light's best runs, maze counts and difficulty.</span></div>
         <div class="set-ctl"><button class="chip danger" id="resetBtn">reset</button></div>
       </div>
     </div>
@@ -94,12 +110,15 @@
 </div>
 
 <div id="hint" class="off" aria-live="polite"></div>
+<div id="pop" aria-live="polite"></div>
+<div id="interlude" aria-live="polite"><span class="tag" id="ilTag"></span><h2 class="title" id="ilTitle"></h2><div class="il-wait" id="ilWait"><span class="pulse" aria-hidden="true"><i></i><b></b></span><span class="tag" id="ilMsg">shaping the next maze</span><button class="chip" id="ilQuit">end run</button></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <div id="overlay"><div class="card" id="card"></div></div>
 
 <script src="js/rules.js"></script>
 <script src="js/levels.js"></script>
+<script src="js/gen.js"></script>
 <script src="js/render.js"></script>
 <script src="js/game.js"></script>
 </body>

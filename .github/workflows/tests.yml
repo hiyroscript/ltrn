@@ -3,6 +3,8 @@
 #   check-levels.js  every level, card and the home demo against the rules and the solver
 #   test-render.js   where the stickman and its trail are drawn: never on a wall's top, in any map (a redrawn level included)
 #   difficulty.js    every level on the 1.10x difficulty curve: within 2% of its target, 1.07-1.13x the level before
+#   infinite-check.js  Infinite Light's generator: a run of mazes per difficulty from fixed seeds, each re-measured and
+#                      checked (solved, D within its band of level 10/20/25, every obstacle matters, drawn right, unlike)
 name: tests
 on:
   push:
@@ -19,3 +21,4 @@ jobs:
       - run: node tools/check-levels.js
       - run: node tools/test-render.js
       - run: node tools/difficulty.js
+      - run: node tools/infinite-check.js
