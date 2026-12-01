@@ -129,7 +129,8 @@ node tools/test-rules.js     # tests for the movement rules: the dash, phasing, 
 node tools/check-levels.js   # every level's sol reaches the chest filling par cells, and par and sol are what the
                              # solver finds; every obstacle card's preview and the home demo play out as stated
 node tools/test-render.js    # the stickman is never drawn standing on a wall's top: every place it could stand in
-                             # every map (and in random mazes), and the real view playing every level frame by frame
+                             # every map (and in random mazes), and the real view playing every level frame by frame;
+                             # and its trail, painted on the floor, never shows on a wall's top, in any map
 node tools/solve.js [n ...]  # the optimal solver: par and one optimal sol for each level, compared with levels.js
 node tools/gen.js [n|all]    # measures a level: choices, traps, dives, whether each obstacle matters
 ```
