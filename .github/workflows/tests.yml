@@ -2,6 +2,7 @@
 #   test-rules.js    the movement rules
 #   check-levels.js  every level, card and the home demo against the rules and the solver
 #   test-render.js   where the stickman and its trail are drawn: never on a wall's top, in any map (a redrawn level included)
+#   difficulty.js    every level on the 1.10x difficulty curve: within 2% of its target, 1.07-1.13x the level before
 name: tests
 on:
   push:
@@ -17,3 +18,4 @@ jobs:
       - run: node tools/test-rules.js
       - run: node tools/check-levels.js
       - run: node tools/test-render.js
+      - run: node tools/difficulty.js
