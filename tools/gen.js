@@ -295,10 +295,10 @@ function score(def, spec) {
     let k = 0;
     for (let d = 0; d < 4; d++) { const s1 = R.clone(s0), ev = R.move(L, s1, d); if (ev && !s1.dead) k++; }
     a.first = k;
-    s -= 100 * Math.max(0, spec.minFirst - k);
+    s -= (spec.wFirst || 100) * Math.max(0, spec.minFirst - k);
   }
   /* a level starts with the stickman on its feet, on the floor */
-  for (let y = 0; y < def.map.length; y++) { const x = def.map[y].indexOf("S"); if (x >= 0 && "#XUDLRM%".indexOf((def.map[y + 1] || "")[x]) < 0) s -= 120; }
+  for (let y = 0; y < def.map.length; y++) { const x = def.map[y].indexOf("S"); if (x >= 0 && "#XUDLRM%".indexOf((def.map[y + 1] || "")[x]) < 0) s -= spec.wStart || 120; }
   const comps = floorParts(def.map);
   a.parts = comps.length;
   s -= 8 * Math.max(0, comps.length - (spec.parts || 3));
