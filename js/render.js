@@ -145,6 +145,23 @@ const RENDER = (function () {
   const INK = "#1d232b";                  /* its thin dark outline (so it stands out on the light grey walls), the ball's quills */
   /* the outline's width on each side of a stroke (units), from S (css px per unit): thin, but never under ~.75px */
   function edgeW(S) { return Math.max(0.75 / S, 0.03); }
+  const PHONES = "#000";                  /* its headphones */
+  /* black headphones on the head (centre x, y; ux, uy: the head's up, from the neck through it), seen side on like
+     the rest of the figure: the near ear cup on the side of the head, a little behind its middle, and the band from
+     the cup up over the crown, standing just proud of the head's outline there. Drawn in the head's own frame (f along
+     its facing, u up), so it leans, flips and turns with it. S: css px per unit (the band is never under ~1.3px) */
+  function headphones(c, x, y, ux, uy, S) {
+    const R = 0.22, bw = Math.max(0.055, 1.3 / S);
+    c.save(); c.transform(uy, -ux, ux, uy, x, y);
+    c.strokeStyle = c.fillStyle = PHONES; c.lineWidth = bw;
+    /* the band: up from the cup to the crown, then along the top of the head just outside it */
+    c.beginPath(); c.moveTo(-0.035, 0.04); c.quadraticCurveTo(-0.06, 0.17, -0.04, R + 0.02);
+    c.lineCap = "butt"; c.stroke();
+    c.beginPath(); c.arc(0, 0, R + 0.022, Math.PI / 2 + 0.55, Math.PI / 2 - 0.4, true); c.lineCap = "round"; c.stroke();
+    /* the ear cup */
+    c.beginPath(); c.ellipse(-0.035, -0.01, 0.085, 0.115, 0, 0, TAU); c.fill();
+    c.restore();
+  }
   /* pose channels: joint targets (hip, neck, head, feet, hands), rotation about mid-torso, knee/elbow bend side,
      ball morph (0 runner .. 1 ball) and vertical stretch */
   const NP = 19, HIP = 0, NECK = 2, HEAD = 4, F1 = 6, F2 = 8, H1 = 10, H2 = 12, ROT = 14, KD = 15, ED = 16, BALL = 17, STR = 18;
@@ -1410,23 +1427,24 @@ const RENDER = (function () {
       c.lineCap = "round"; c.lineJoin = "round";
       if (m < 0.97) {
         /* white silhouette with a thin dark outline: the whole figure is drawn once in INK, each stroke a little wider
-           (e on each side), then again in white over it, far to near, so the outline runs round the figure and not
-           between its parts: far arm and far leg, the torso and near leg, the near arm, the head */
+           (e on each side), then again in white over it, so the outline runs round the figure and not
+           between its parts: the limbs (far arm, far leg, near leg, near arm), a thicker torso, the head and its
+           headphones */
         const shx = nx + (hx - nx) * 0.1, shy = ny + (hy - ny) * 0.1, e = edgeW(S);
-        const farArm = function () { ik(c, shx, shy, p[H2], p[H2 + 1], 0.3, 0.3, p[ED]); };
-        const farLeg = function () { ik(c, hx, hy, p[F2], p[F2 + 1], 0.44, 0.44, p[KD]); };
-        const nearLeg = function () { ik(c, hx, hy, p[F1], p[F1 + 1], 0.44, 0.44, p[KD]); };
-        const nearArm = function () { ik(c, shx, shy, p[H1], p[H1 + 1], 0.3, 0.3, p[ED]); };
-        const limbs = function (w) { c.beginPath(); for (let i = 1; i < arguments.length; i++) arguments[i](); c.lineWidth = w; c.stroke(); };
+        const limbs = function (w) {
+          c.beginPath();
+          ik(c, shx, shy, p[H2], p[H2 + 1], 0.3, 0.3, p[ED]); ik(c, hx, hy, p[F2], p[F2 + 1], 0.44, 0.44, p[KD]);
+          ik(c, hx, hy, p[F1], p[F1 + 1], 0.44, 0.44, p[KD]); ik(c, shx, shy, p[H1], p[H1 + 1], 0.3, 0.3, p[ED]);
+          c.lineWidth = w; c.stroke();
+        };
         const torso = function (w) { c.beginPath(); c.moveTo(hx, hy); c.lineTo(nx, ny); c.lineWidth = w; c.stroke(); };
         const head = function (r) { c.beginPath(); c.arc(p[HEAD], p[HEAD + 1], r, 0, TAU); c.fill(); };
         c.strokeStyle = c.fillStyle = INK;
-        limbs(0.132 + 2 * e, farArm, farLeg, nearLeg, nearArm); torso(0.172 + 2 * e); head(0.22 + e);
+        limbs(0.132 + 2 * e); torso(0.172 + 2 * e); head(0.22 + e);
         c.strokeStyle = c.fillStyle = FIG;
-        limbs(0.132, farArm, farLeg);
-        torso(0.172);
-        limbs(0.132, nearLeg);
-        limbs(0.132, nearArm); head(0.22);
+        limbs(0.132); torso(0.172); head(0.22);
+        const ul = Math.hypot(p[HEAD] - nx, p[HEAD + 1] - ny) || 1;
+        headphones(c, p[HEAD], p[HEAD + 1], (p[HEAD] - nx) / ul, (p[HEAD + 1] - ny) / ul, S);
       }
       c.restore();
       if (m > 0.03) ballShape(c, mx, my, ANIM.ball.r * smooth((m - 0.15) / 0.7), m, p[ROT], A.key === K_DIVE ? Math.PI / 2 : -9, S);
