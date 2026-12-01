@@ -2137,8 +2137,9 @@ const RENDER = (function () {
     function drawDynamic(c, t) {
       const L = V.L, vs = V.vs, cs = V.cs, ox = V.ox, oy = V.oy;
       /* the trail: paint on the floor of every painted cell (and the joins between neighbours) in one path, filled
-         once. It lies on the floor, down where the walls' faces end, so it is seen only where the floor is (the walls'
-         tops and faces in front hide it as they hide the floor), under everything standing there (V.cacheUp, then
+         once. It lies on the floor, down where the walls' faces end, so it is seen only where the floor is: inside the
+         floor's footprint at the walls' tops (clipFloor: the tops in front hide it) and where the floor itself shows
+         deep down (clipDeep: the faces hide it), as the floor is, under everything standing there (V.cacheUp, then
          the live parts). Its colour (COL.trail) is a pale blue-white, so the white stickman stands out on it */
       c.save(); clipDeep(c); atDepth(c, 1);
       c.fillStyle = COL.trail;
@@ -2213,10 +2214,11 @@ const RENDER = (function () {
        The chest's craft, used by it and by every obstacle (see "the obstacles" below) */
     /* seen only through the floor's footprint (at the walls' tops), so the tops in front hide whatever is behind them */
     function clipFloor(c) { if (V.floorPath) { c.translate(V.ox, V.oy); c.clip(V.floorPath); c.translate(-V.ox, -V.oy); } }
-    /* only where the floor itself is seen, deep down: for what lies flat on the floor (a shadow, a puddle, a plate), so
-       it never lands on a wall's face */
+    /* only where the floor itself is seen, deep down: for what lies flat on the floor (a shadow, a puddle, a plate, the
+       trail), so it never lands on a wall's face, nor on a wall's top in front of it (it is inside clipFloor too) */
     function clipDeep(c) {
       if (!V.floorPath) return;
+      clipFloor(c);
       const s = depthScale(V, 1);
       c.translate(V.vpx + (V.ox - V.vpx) * s, V.vpy + (V.oy - V.vpy) * s); c.scale(s, s); c.clip(V.floorPath);
       c.scale(1 / s, 1 / s); c.translate(-(V.vpx + (V.ox - V.vpx) * s), -(V.vpy + (V.oy - V.vpy) * s));
