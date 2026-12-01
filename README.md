@@ -2,7 +2,7 @@
 
 A wall-walking maze game. Dash until you hit a wall, dive through walls, never cross your own trail.
 
-30 levels, 15 obstacles, no build step: it is a static page with a canvas, a stylesheet and four plain scripts.
+30 levels, 15 obstacles, and **Infinite Light**: an endless run of mazes made as you play, each one new, at the difficulty of level 10, 20 or 25. No build step: it is a static page with a canvas, a stylesheet and five plain scripts (and a worker that runs one of them off the page's thread).
 
 The mazes use the look of Practice Ground, the training room in [hiyroscript/alva](https://github.com/hiyroscript/alva): each maze is a grey training block set in that gridded room, its walls tall blocks whose faces drop to the floor below the stickman's feet, drawn in 2D canvas with perspective, gradients, bevels and soft shadows (no 3D models or libraries).
 
@@ -17,9 +17,14 @@ The mazes use the look of Practice Ground, the training room in [hiyroscript/alv
 | `R` | Restart the current run |
 | `Esc` | Pause during a run; close Settings or Levels |
 | `←` / `→` on the home screen | Browse levels |
-| `Enter` / `Space` on the home screen | Play the selected level |
+| `Enter` / `Space` on the home screen | Play the selected level; with Infinite Light's orb or slider focused, start a run |
+| Drag or tap Infinite Light's slider | Pick easy, medium or hard |
+| `←` `→` `↑` `↓`, `Home`, `End` on the focused slider | Step through the difficulties (the arrows only move the slider while it has the focus) |
+| `Esc` while the next maze is still being made | End the Infinite Light run |
 
 On the pause card **quit**, and on the cleared card **home**, are hold buttons: press and hold them to confirm.
+
+**The home screen** is split down the middle by a dotted line. On the right is the level card: the selected level's number, name and best stars, the arrows to browse, its play orb and a label. On the left is Infinite Light: its best run at the chosen difficulty, its own play orb and, under it, the difficulty slider, whose thumb is a face that gets crosser the harder you set it. Under both runs the demo strip, where the stickman loops through a little maze. On the narrowest phones (under 360px wide) the two cards stack, Infinite Light on top, with the dotted line across between them.
 
 **The goal** is to reach the chest.
 
@@ -83,6 +88,48 @@ Levels in `js/levels.js` are drawn as arrays of strings, one character per cell 
 | `G` | gate | `o` | saw track |
 | `~` `=` | pulse laser, on during even (`~`) or odd (`=`) moves | | |
 
+## Infinite Light
+
+An endless run of procedurally generated mazes. Press Infinite Light's orb and you are dropped into a maze made moments ago (or ahead of time, while you were on the home screen); reach its chest and, instead of the cleared card, the result flashes up for a moment (cells filled against the minimum, and the stars), the screen wipes shut from the chest and opens on the next maze, its number and name shown in between. It goes on until you quit.
+
+| Difficulty | Face | Each maze is as hard as | Target D (measured, not stored) |
+|---|---|---|---|
+| Easy | 😄 grinning | level 10, Cinder Fall | ≈ 53.05 |
+| Medium | 😬 grimacing | level 20, Turning Tide | ≈ 137.60 |
+| Hard | 😡 cross | level 25, Polestar | ≈ 220.08 |
+
+Hard was first pinned to level 30 (Last Light, D ≈ 352.77). A maze that hard took this generator from two to well over ten minutes to find on a desktop CPU (most tries stall near D ≈ 300), far too long to keep one ready on a phone, so it is pinned to level 25 instead, the hardest level it can make reliably while you play; `GEN.DIFFS` names the level, so moving it back is a one-line change.
+
+The targets are read from the levels themselves: the generator measures level 10, 20 or 25 with the same formula as `tools/difficulty.js` (and keeps the result in the save, checked against the level, so a retuned level moves its difficulty with it). Every one of the 15 obstacles can turn up at every difficulty, with no obstacle cards or demos, and the ones a run hasn't seen for a while are the likeliest to come next, so they all come round, on Easy too (Easy's mazes still score level 10's D as a whole).
+
+A maze plays exactly like a level: the same rules, swipes and keys, deaths and automatic restarts (of the same maze), `R` to restart it, `Esc` to pause. There are no hints. The HUD shows `infinite · easy`, the maze's number in the run and its name, the cells filled, the minimum and the stars your fill would earn, and your attempts at this maze. The pause card shows the run so far (mazes cleared, stars, the difficulty); its **quit** (held) ends the run, and a summary shows the mazes cleared, the rainbows and your best, with **again** and **home**. Your best run (most mazes cleared) is saved for each difficulty as you go.
+
+**How a maze is made** (`GEN.make` in `js/gen.js`). Nothing comes from a list: there are no stored maps, and the 30 levels are never shuffled, mirrored or reused. Each maze gets a fresh 32-bit seed from `crypto.getRandomValues`, and everything about it follows from that seed (so a maze can be made again from it). A try:
+
+1. **Size and obstacles.** A width and height round the target level's (10×10, 12×14, 13×17), a step or two either way, within what fits the screen, and wider than tall on a landscape screen. Then a set of obstacle kinds, as many as the level has give or take one or two, drawn with weights that favour the kinds the run hasn't seen lately. Hard mazes always have a null field among them, as levels 23 to 30 (level 25 among them) do: without one, a maze that size has more states than can be walked (every wall can be dived through), so it couldn't be measured.
+2. **A random map**: a border of wall, random walls and floor inside, the start, the chest and the obstacles put down where they can go (portals in a twin pair, a gate with every key, magenta or teal blocks with every switch, a saw on a straight track, beams between two walls, the null field as a block of the map). The first map that can be solved and measured is kept.
+3. **Annealing towards the target D.** Each candidate is a small change (a wall flipped, the start or chest moved, an obstacle moved) and is measured for real: `analyze` walks its whole state graph, and once it is near the target `relevance` takes each obstacle away and re-solves. Floor no state ever reaches is filled with wall, an obstacle that doesn't matter is moved next to the optimal route (or left out, as long as the maze keeps at least its level's count of kinds less two), and a solid mass of wall or a scrap of floor is broken up. A try runs on while it keeps getting better, warms up again from its best if that is close, and otherwise gives way to a fresh try from a new seed.
+4. **Accepted only when every rule holds**, all checked with the real rules and solver: it can be solved and no measure gave up; **D is within ±2% of the target** (the levels' own band), widened to ±5% only once a budget of candidates has been spent (counted, not timed, so a seed always gives the same maze), and never further; **every obstacle matters**; **no floor is unused**; beams are shaped right; at most 3 scraps of floor and 4 solid 3×3 masses (the levels' own limits), and at least 42% of the inside floor (the levels have 44% to 63%); the start is on the floor with at least two first swipes that do something and live, and no single swipe opens the chest; medium and hard mazes have at least one trap. A maze that fails any rule is never used: it keeps trying instead.
+5. **Unlike the others.** A maze's signature is its obstacle kinds, size, start and chest corners, first move, its `sol`, and a fingerprint of its layout (the map cut into a 4×4 grid of wall density). A candidate is turned down if it has the same `sol` as, or the same obstacle kinds and a layout too alike (correlation of the fingerprints, with a little of the likeness of the `sol` move sequences) to, any of the run's last 50 mazes, the ones waiting to be played, or the 30 levels. It is also nudged away from the previous maze's start and chest corners and first move.
+
+Each maze is named from its seed in the levels' flavour, a light, fire, stone or weather word and a place (Ember Hollow, Slate Crossing, Frost Kiln…), never a level's name and never twice in a run.
+
+**Where it runs.** Making a maze can mean walking hundreds of thousands of states, so it never runs where it could hold up a frame: `js/gen-worker.js` runs `GEN.make` in a Web Worker (two at once on a phone or computer with the cores for it). Where the page can't start a worker (most browsers refuse one to a page opened from `file://`) the same code runs on the page's own thread a few milliseconds at a time between frames: every long job in `js/gen.js` is written as a step-wise job (a `function*` that yields every so often), which the tools and the worker simply run to the end. Up to two mazes are kept ready for the difficulty being played or picked on the home screen; the next is begun the moment one is taken, so the next maze is almost always there when the chest opens. If it isn't, the light breathes in the wipe until it is (`Esc` or **end run** leaves). Mazes made and not yet played are kept in the save, so the next visit starts with one ready.
+
+**How long a maze takes.** Measured with the code as it is, on one core of a cloud server's Intel Xeon at 2.1 GHz (headless Chromium for the browser rows):
+
+| | Easy | Medium | Hard |
+|---|---|---|---|
+| Node, one maze at a time (`GEN.make`) | median 0.5 s, slowest 9 s | median 7–28 s (from run to run), slowest 1¾ min | median 52 s, slowest 3½ min |
+| Browser, two workers side by side | a maze every 1.2 s (each 1.6 s median) | a maze every 12 s (each 30 s median) | a maze every 65 s (each 3 min median) |
+| Page's own thread (`file://`), CPU throttled 4× (devtools' mid-tier phone) | median 6 s, slowest 43 s | median 32 s, slowest 1.5 min | 5.7 min for the one maze timed (a quick one: 1,069 candidates, where the median is about 1,500), so about 8 min typically |
+
+Devtools' CPU throttling slows only the page's thread, not workers, so the last row is the measure of a phone-class CPU (and the worst case: no workers, and frames come first). On a phone with workers, expect roughly two to three times the browser row: Easy and Medium keep well ahead of play, and a Hard maze (level 25 takes a good few minutes to solve) is normally ready by the time the one before it is; only the very first Hard maze on a device can mean a wait, and mazes made ahead are kept for the next visit. While mazes are made on the page's thread the frames stay on time (16.7 ms at the median, 95th percentile and worst, measured): the work runs after each frame is drawn, up to 11 ms into it.
+
+**Trade-offs.** Hard is pinned to level 25 rather than level 30 (see above). D lands within ±2% almost always on Easy and Medium; on Hard about one maze in four needs the ±5% band (and never more). Hard mazes always include a null field. An obstacle that doesn't matter may be left out, so a maze's kinds can end up to two below its level's count (Easy keeps at least two), and each maze must have about as much floor as the levels (at least 42% of the inside) and no more solid wall masses than they do: rules of their own, on top of the levels', that keep a maze looking like one.
+
+`tools/infinite-check.js` runs from fixed seeds picked so the run takes about three and a half minutes; from the game's random seeds a run takes what the table says.
+
 ## Running locally
 
 There is no build step and there are no dependencies. Either open `index.html` directly in a browser, or serve the folder:
@@ -98,21 +145,24 @@ GitHub Pages is enabled for this repository; it serves the files as they are. Al
 ## Project structure
 
 ```
-index.html       markup: the canvas, the home / Settings / Levels screens, the HUD, toast and card overlay
-css/style.css    all styles
-js/rules.js      RULES: movement, trail and obstacle rules (pure, no DOM)
-js/levels.js     OBSTACLES, the 30 LEVELS, the obstacle-card DEMOS and the HOME_DEMO strip
-js/render.js     RENDER: draws a maze (in its Practice Ground room) and the stickman on a canvas and animates a move's events
-js/game.js       screens, cards, HUD, input, saved progress and the main loop
-tools/           the solver, the tests and the level tools (Node, no dependencies)
+index.html         markup: the canvas, the home / Settings / Levels screens, the HUD, toast, interlude and card overlay
+css/style.css      all styles
+js/rules.js        RULES: movement, trail and obstacle rules (pure, no DOM)
+js/levels.js       OBSTACLES, the 30 LEVELS, the obstacle-card DEMOS and the HOME_DEMO strip
+js/gen.js          GEN: the solver, the state-graph walk, analyze and relevance, the difficulty formula, the map search, and
+                   Infinite Light's maze generator (pure, no DOM; in the page, the worker and Node alike)
+js/gen-worker.js   the Web Worker that runs GEN.make for Infinite Light
+js/render.js       RENDER: draws a maze (in its Practice Ground room) and the stickman on a canvas and animates a move's events
+js/game.js         screens, cards, HUD, input, Infinite Light's runs and its difficulty slider, saved progress and the main loop
+tools/             the tests and the command-line level tools (Node, no dependencies; they measure with js/gen.js)
 .github/         the workflow that runs the tests on every push and pull request
 ```
 
-**How the pieces fit.** `rules.js` is the single source of truth for movement: `RULES.move(level, state, direction)` applies one swipe to a state and returns the list of events it caused (cells painted, each cell of a dash, a phase, a plant, a death, the win). It touches no DOM, so it loads in Node as well as the browser. `levels.js` is pure data. `render.js` draws a level on a canvas and plays a move's events back as an animation; the game, the home screen's demo and each obstacle card's preview get their own view. `game.js` owns everything else: the screens, the overlay cards, the HUD, keyboard and swipe input, saved progress and the `requestAnimationFrame` loop. Every move the player makes, and every demo, goes through `RULES.move`.
+**How the pieces fit.** `rules.js` is the single source of truth for movement: `RULES.move(level, state, direction)` applies one swipe to a state and returns the list of events it caused (cells painted, each cell of a dash, a phase, a plant, a death, the win). It touches no DOM, so it loads in Node as well as the browser. `levels.js` is pure data. `gen.js` is the one implementation of the solver and the measures (the tools in `tools/` are its command lines, and the game's maze generator is built on it). `render.js` draws a level on a canvas and plays a move's events back as an animation; the game, the home screen's demo and each obstacle card's preview get their own view. `game.js` owns everything else: the screens, the overlay cards, the HUD, keyboard and swipe input, saved progress and the `requestAnimationFrame` loop. Every move the player makes, and every demo, goes through `RULES.move`.
 
-**Script order matters.** The four files are plain classic scripts (no modules, no `defer`/`async`) that share the page's global scope: `rules.js` sets `RULES`, and `levels.js` and `render.js` declare the top-level constants `OBSTACLES`, `LEVELS`, `DEMOS`, `HOME_DEMO` and `RENDER`. `game.js` reads all of them as soon as it runs and looks up the page's elements immediately, so it must load last, after all of the markup. That is why the `<script>` tags sit at the end of `<body>` in the order rules → levels → render → game.
+**Script order matters.** The five files are plain classic scripts (no modules, no `defer`/`async`) that share the page's global scope: `rules.js` sets `RULES`, `levels.js` and `render.js` declare the top-level constants `OBSTACLES`, `LEVELS`, `DEMOS`, `HOME_DEMO` and `RENDER`, and `gen.js` sets `GEN`, reading `RULES`, `LEVELS` and `OBSTACLES` as it loads. `game.js` reads all of them as soon as it runs and looks up the page's elements immediately, so it must load last, after all of the markup. That is why the `<script>` tags sit at the end of `<body>` in the order rules → levels → gen → render → game. The worker, `js/gen-worker.js`, loads rules → levels → gen the same way, with `importScripts`.
 
-**Using the rules from Node.** `rules.js` and `levels.js` export through `module.exports` when it exists:
+**Using the rules from Node.** `rules.js`, `levels.js` and `gen.js` export through `module.exports` when it exists:
 
 ```bash
 node -e "const R=require('./js/rules.js'); const {LEVELS}=require('./js/levels.js'); const L=R.compile(LEVELS[0]), st=R.newState(L); for (const c of LEVELS[0].sol) R.move(L, st, R.DN.indexOf(c)); console.log(st.won, st.used, LEVELS[0].par)"
@@ -122,7 +172,7 @@ Each level's `sol` is one solution that fills exactly `par` cells, written as `U
 
 ## Tools
 
-All of them call `RULES` directly, so they play exactly the game the player plays (`test-render.js` also drives `RENDER`'s own view, with no canvas). GitHub Actions runs the four tests on every push and pull request (`.github/workflows/tests.yml`), so a change to a level or to the drawing that breaks one of them is caught:
+All of them call `RULES` directly, so they play exactly the game the player plays (`test-render.js` also drives `RENDER`'s own view, with no canvas), and they solve and measure with `js/gen.js`, the same code the game's maze generator runs. GitHub Actions runs the five tests on every push and pull request (`.github/workflows/tests.yml`), so a change to a level, to the drawing or to the generator that breaks one of them is caught:
 
 ```bash
 node tools/test-rules.js     # tests for the movement rules: the dash, phasing, the trail, every obstacle
@@ -133,11 +183,14 @@ node tools/test-render.js    # the stickman is never drawn standing on a wall's 
                              # and its trail, painted on the floor, never shows on a wall's top, in any map
 node tools/difficulty.js     # every level's difficulty score D against the curve (below): within ±2% of its target,
                              # 1.07-1.13× the level before; and no floor unused, every obstacle mattering
+node tools/infinite-check.js # Infinite Light: a run of 10 easy, 6 medium and 3 hard mazes from fixed seeds, through the
+                             # very GEN.make the game runs, each re-measured and checked against every rule above
+                             # (solved, D in band, obstacles matter, no unused floor, drawn right, unlike the others)
 node tools/solve.js [n ...]  # the optimal solver: par and one optimal sol for each level, compared with levels.js
 node tools/gen.js [n|all]    # measures a level: choices, traps, dives, whether each obstacle matters
 ```
 
-`tools/solve.js` searches the full state (position, feet, facing, the trail, collapsed blocks, the key, shards, the switch, and the move count's phase for pulse lasers and saws) for the fewest cells filled, then the fewest moves. `tools/gen.js` also has the annealing search that proposed the level maps (aiming each at its difficulty target), which were then picked and touched up by hand.
+`tools/solve.js`, `tools/gen.js` and `tools/difficulty.js` are command lines over `js/gen.js` (`GEN.solve`, `GEN.analyze`, `GEN.relevance`, `GEN.formula`, `GEN.difficulty`, `GEN.search`), so there is one implementation and the numbers they print are the ones the game aims at. `tools/solve.js` searches the full state (position, feet, facing, the trail, collapsed blocks, the key, shards, the switch, and the move count's phase for pulse lasers and saws) for the fewest cells filled, then the fewest moves. `tools/gen.js` also has the annealing search that proposed the level maps (aiming each at its difficulty target), which were then picked and touched up by hand.
 
 ### Difficulty curve
 
@@ -163,9 +216,9 @@ Settings has two switches and a reset:
 
 - **Screen shake**: a small shake when a block collapses or a run ends.
 - **Obstacle cards**: show the card with a live preview when a level brings in a new obstacle.
-- **Reset progress**: asks for confirmation, then clears all unlocks, stars, best counts and attempts. The two settings are kept.
+- **Reset progress**: asks for confirmation, then clears all unlocks, stars, best counts and attempts, and Infinite Light's best runs, maze counts and difficulty. The two settings are kept.
 
-Progress and settings are saved in the browser's `localStorage` under the key `lightstranslocation.v1`: the selected level, the highest unlocked level, the two settings, and for each level whether it is cleared, its best stars, its fewest cells filled and its number of attempts.
+Progress and settings are saved in the browser's `localStorage` under the key `lightstranslocation.v1`: the selected level, the highest unlocked level, the two settings, and for each level whether it is cleared, its best stars, its fewest cells filled and its number of attempts. Infinite Light adds `inf.diff` (the slider's stop: 0 easy, 1 medium, 2 hard), `inf.best[diff]` (the most mazes cleared in one run) and `inf.total[diff]` (mazes cleared ever), and two things that aren't progress and that a reset keeps: `tg[diff]`, each difficulty's target as measured from its level (with a fingerprint of the level, so it is measured again if the level changes), and `pre[diff]`, mazes made and not yet played. A save from before Infinite Light loads with no runs and the slider on easy.
 
 ## Credits
 

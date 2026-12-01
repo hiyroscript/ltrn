@@ -19,6 +19,9 @@
        records geometry, with every open cell painted, in every map and layout: no point on a wall's roof is both
        painted and inside the clips, and the paint is seen on the floor.
 
+   standing(maps), playing(maps) and trail(maps) are exported, so tools/infinite-check.js runs the same checks on
+   Infinite Light's generated mazes.
+
    node tools/test-render.js
    ========================================================================== */
 "use strict";
@@ -53,11 +56,16 @@ function randomMap(W, H) {
   }
 }
 
-const maps = [];
-LEVELS.forEach(function (D, i) { maps.push({ name: "level " + (i + 1), def: D, seq: D.sol, game: true }); });
-for (const k in DEMOS) maps.push({ name: "card " + k, def: DEMOS[k], seq: DEMOS[k].sol, card: true });
-maps.push({ name: "home demo", def: HOME_DEMO, seq: HOME_DEMO.loop, home: true });
-for (let i = 0; i < 300; i++) { const W = irnd(4, 30), H = irnd(3, 30); maps.push({ name: "random maze " + i + " (" + W + "x" + H + ")", def: { name: "r" + i, map: randomMap(W, H) } }); }
+/* every map there is: the levels (played at the game's layouts), the cards, the home strip and 300 random mazes. A map
+   is { name, def, seq (the moves to play, if any), game / card / home (which layouts it is seen at) } */
+function allMaps() {
+  const maps = [];
+  LEVELS.forEach(function (D, i) { maps.push({ name: "level " + (i + 1), def: D, seq: D.sol, game: true }); });
+  for (const k in DEMOS) maps.push({ name: "card " + k, def: DEMOS[k], seq: DEMOS[k].sol, card: true });
+  maps.push({ name: "home demo", def: HOME_DEMO, seq: HOME_DEMO.loop, home: true });
+  for (let i = 0; i < 300; i++) { const W = irnd(4, 30), H = irnd(3, 30); maps.push({ name: "random maze " + i + " (" + W + "x" + H + ")", def: { name: "r" + i, map: randomMap(W, H) } }); }
+  return maps;
+}
 
 /* a view of a map with no canvas behind it, laid out like the game (as js/game.js does) */
 function view(L, layout, maxCell) {
@@ -81,7 +89,9 @@ function randomLayout() {
    move's part along -up. 0 or less: on the wall's edge or off it, down a face; more: onto the wall's top */
 function intoWall(x, y, dx, dy, th) { return -((dx - x) * Math.cos(th) + (dy - y) * Math.sin(th)); }
 
-test("every place it could stand, in every map and layout: never on a wall's top", function () {
+/* the checks, each over a list of maps (tools/infinite-check.js runs them on Infinite Light's mazes too): what they
+   found wrong (bad) and how much they looked at */
+function standing(maps) {
   let spots = 0, ceilings = 0;
   const bad = [];
   for (const mp of maps) {
@@ -106,11 +116,10 @@ test("every place it could stand, in every map and layout: never on a wall's top
       }
     }
   }
-  if (bad.length) throw new Error(bad.length + " of " + spots + " places, e.g.\n      " + bad.slice(0, 8).join("\n      "));
-  console.log("      " + spots + " places checked (" + ceilings + " on ceilings), in " + maps.length + " maps");
-});
+  return { bad: bad, spots: spots, ceilings: ceilings };
+}
 
-test("the real view, playing every level, card and the home loop frame by frame: never on a wall's top", function () {
+function playing(maps) {
   let frames = 0, still = 0;
   const bad = [];
   for (const mp of maps) {
@@ -142,9 +151,8 @@ test("the real view, playing every level, card and the home loop frame by frame:
       }
     }
   }
-  if (bad.length) throw new Error(bad.length + " frames, e.g.\n      " + bad.slice(0, 8).join("\n      "));
-  console.log("      " + frames + " frames checked (" + still + " standing still)");
-});
+  return { bad: bad, frames: frames, still: still };
+}
 
 /* ---------------- the trail stays on the path, off the walls' roofs ----------------
    The trail is paint on the floor (see drawTrail in js/render.js): the walls' tops in front of it must hide it, as
@@ -215,7 +223,7 @@ function recorder() {
   return c;
 }
 
-test("the trail, in every map and layout, with every open cell painted: never on a wall's roof", function () {
+function trail(maps) {
   let checked = 0, views = 0;
   const bad = [];
   for (const mp of maps) {
@@ -251,9 +259,28 @@ test("the trail, in every map and layout, with every open cell painted: never on
       }
     }
   }
-  if (bad.length) throw new Error(bad.length + " points, e.g.\n      " + bad.slice(0, 8).join("\n      "));
-  console.log("      " + checked + " roof points checked, in " + views + " views of " + maps.length + " maps");
-});
+  return { bad: bad, checked: checked, views: views };
+}
 
-console.log(passed + " passed, " + failed + " failed");
-if (failed) process.exitCode = 1;
+module.exports = { standing: standing, playing: playing, trail: trail };
+
+if (require.main === module) {
+  const maps = allMaps();
+  test("every place it could stand, in every map and layout: never on a wall's top", function () {
+    const r = standing(maps);
+    if (r.bad.length) throw new Error(r.bad.length + " of " + r.spots + " places, e.g.\n      " + r.bad.slice(0, 8).join("\n      "));
+    console.log("      " + r.spots + " places checked (" + r.ceilings + " on ceilings), in " + maps.length + " maps");
+  });
+  test("the real view, playing every level, card and the home loop frame by frame: never on a wall's top", function () {
+    const r = playing(maps);
+    if (r.bad.length) throw new Error(r.bad.length + " frames, e.g.\n      " + r.bad.slice(0, 8).join("\n      "));
+    console.log("      " + r.frames + " frames checked (" + r.still + " standing still)");
+  });
+  test("the trail, in every map and layout, with every open cell painted: never on a wall's roof", function () {
+    const r = trail(maps);
+    if (r.bad.length) throw new Error(r.bad.length + " points, e.g.\n      " + r.bad.slice(0, 8).join("\n      "));
+    console.log("      " + r.checked + " roof points checked, in " + r.views + " views of " + maps.length + " maps");
+  });
+  console.log(passed + " passed, " + failed + " failed");
+  if (failed) process.exitCode = 1;
+}
