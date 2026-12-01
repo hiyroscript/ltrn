@@ -87,7 +87,7 @@ const RENDER = (function () {
      home demo and the cards' previews play the same moves every time. Units are shkr's world units (the runner is 1.7
      tall), y up away from the wall it stands on, x along its facing, origin on the wall under its feet; ANIM.size turns
      units into cells. Times are seconds. All the tunables are here. */
-  const RM = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const RM = typeof window !== "undefined" && !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const ANIM = {
     size: .4,                             /* cells per unit: soles to the top of the head is ~.74 of a cell */
     /* A state change leaves an offset between the drawn pose and the new target, which decays at a rate (1/s; settled
@@ -256,6 +256,29 @@ const RENDER = (function () {
   }
   /* a bump's shape over its length (0..1): a lean out and back, then a small recoil the other way */
   function bumpEnv(q) { return q <= 0 || q >= 1 ? 0 : q < 0.6 ? Math.sin(Math.PI * q / 0.6) : -0.3 * Math.sin(Math.PI * (q - 0.6) / 0.4); }
+  /* ---------------- the tall walls' perspective, and where the stickman stands in it ----------------
+     Pure (no canvas), so tools/test-render.js checks them for every place the stickman can stand, in every map.
+     wallView: for a maze W x H cells of cs css px with its top-left corner at (ox, oy), the walls' vanishing point
+     (vpx, vpy, css px) and the scale about it of the floor, a wall's height below the tops (deep < 1). See buildCache */
+  function wallView(W, H, cs, ox, oy) {
+    const vpx = ox + W * cs / 2, vpy = oy + H * cs / 2 + WALL_VP * Math.max(W, H) * cs;
+    return { vpx: vpx, vpy: vpy, deep: 1 - WALL_H * cs / (vpy - oy - H * cs / 2) };
+  }
+  /* the scale about the vanishing point at depth z down the walls (0 their tops, 1 the floor) */
+  function depthScale(wv, z) { return 1 - z * (1 - wv.deep); }
+  /* where a point (x, y) on the grid (the tops) draws at the stickman's depth, STAND of the way down the walls (times
+     z), standing on a wall whose face looks along th (its "up"): moved towards the vanishing point, less any part of
+     that move that would take it into that wall. So on a face that turns towards the viewer (a ceiling, a side wall on
+     the near side) it is on the middle of the face, and on one that turns away (a wall below it, a side wall on the
+     far side) on the wall's edge. Never on a wall's top, whatever the map: the stickman must never look as if it
+     stands on a roof (tools/test-render.js). Returns [x, y, how much the face turns towards the viewer, 0..1] */
+  function standAt(wv, x, y, th, z) {
+    const k = (1 - depthScale(wv, STAND)) * (z === undefined ? 1 : z), ux = Math.cos(th), uy = Math.sin(th);
+    let dx = (wv.vpx - x) * k, dy = (wv.vpy - y) * k;
+    const into = dx * ux + dy * uy, len = Math.hypot(wv.vpx - x, wv.vpy - y) || 1;
+    if (into < 0) { dx -= into * ux; dy -= into * uy; }
+    return [x + dx, y + dy, clamp(0.5 + 4 * ((wv.vpx - x) * ux + (wv.vpy - y) * uy) / len, 0, 1)];
+  }
   let viewN = 0;   /* views made so far: each gets its own seed for the idle actions */
 
   function create(cv, opt) {
@@ -296,10 +319,8 @@ const RENDER = (function () {
       const a = V.area || { x: 0, y: 0, w: V.w, h: V.h };
       const cs = Math.max(6, Math.min(V.maxCell, Math.floor(Math.min(a.w / V.L.W, a.h / V.L.H))));
       V.cs = cs; V.ox = Math.round(a.x + (a.w - cs * V.L.W) / 2); V.oy = Math.round(a.y + (a.h - cs * V.L.H) / 2);
-      /* the tall walls' perspective (see buildCache): the vanishing point (css px) and the floor's scale about it */
-      const W = V.L.W, H = V.L.H;
-      V.vpx = V.ox + W * cs / 2; V.vpy = V.oy + H * cs / 2 + WALL_VP * Math.max(W, H) * cs;
-      V.deep = 1 - WALL_H * cs / (V.vpy - V.oy - H * cs / 2);
+      /* the tall walls' perspective (see wallView) */
+      const wv = wallView(V.L.W, V.L.H, cs, V.ox, V.oy); V.vpx = wv.vpx; V.vpy = wv.vpy; V.deep = wv.deep;
       V.cacheKey = "";
       if (V.fig && !V.anim) { const p = V.fig.pose; V.fig = poseAt(V.vs.c, V.vs.a, V.vs.f); V.fig.pose = p; A.snap = true; }
     };
@@ -321,22 +342,8 @@ const RENDER = (function () {
       return { x: cx(c) + DX[a] * V.cs / 2, y: cy(c) + DY[a] * V.cs / 2, th: angOf(R.opp(a)), h: hand(a, f), sc: 1, pose: "idle" };
     }
     const open = function (i) { return i >= 0 && !R.solid(V.L, V.vs, i); };
-    /* the scale about the vanishing point at depth z down the walls (0 their tops, 1 the floor) */
-    const depthScale = function (z) { return 1 - z * (1 - V.deep); };
-    /* where a point on the grid (the tops) draws at the stickman's depth, STAND of the way down the walls (times z),
-       standing on a wall whose face looks along th: moved towards the vanishing point, less any part of that move that
-       would take it into the wall. So on a face that turns towards the viewer (a ceiling, a side wall on the near
-       side) it is on the middle of the face, and on one that turns away (a wall below it) on the wall's edge, never on
-       its top. [x, y, how much the face turns towards the viewer: 0..1] */
-    const standAt = function (x, y, th, z) {
-      const k = (1 - depthScale(STAND)) * (z === undefined ? 1 : z), ux = Math.cos(th), uy = Math.sin(th);
-      let dx = (V.vpx - x) * k, dy = (V.vpy - y) * k;
-      const into = dx * ux + dy * uy, len = Math.hypot(V.vpx - x, V.vpy - y) || 1;
-      if (into < 0) { dx -= into * ux; dy -= into * uy; }
-      return [x + dx, y + dy, clamp(0.5 + 4 * ((V.vpx - x) * ux + (V.vpy - y) * uy) / len, 0, 1)];
-    };
     /* a ring where the stickman meets a wall (in direction a from its cell), at its depth */
-    const ringAt = function (x, y, a, life) { const q = standAt(x, y, angOf(R.opp(a))); V.rings.push({ x: q[0], y: q[1], r: 0, col: COL.ink, life: life, t: 0 }); };
+    const ringAt = function (x, y, a, life) { const q = standAt(V, x, y, angOf(R.opp(a))); V.rings.push({ x: q[0], y: q[1], r: 0, col: COL.ink, life: life, t: 0 }); };
 
     /* ---------- the move animation ----------
        segs: { t0, d, kind, put(u, fig) } ; fx: [{ at, fn }]. put(u) places the stickman u (0..1) of the way through a
@@ -587,7 +594,7 @@ const RENDER = (function () {
     function deathFx(why) {
       const f = V.fig, col = why === "laser" ? COL.laser : why === "spike" ? COL.spike : why === "saw" ? COL.saw : why === "seen" ? COL.eye : COL.ink;
       /* the body's middle, not its feet, at the stickman's depth */
-      const q = standAt(f.x, f.y, f.th), bx = q[0] + Math.cos(f.th) * V.cs * 0.3, by = q[1] + Math.sin(f.th) * V.cs * 0.3;
+      const q = standAt(V, f.x, f.y, f.th), bx = q[0] + Math.cos(f.th) * V.cs * 0.3, by = q[1] + Math.sin(f.th) * V.cs * 0.3;
       burst(bx, by, col, 22, 1.3); burst(bx, by, COL.ink, 10, 0.8, true);
       V.flash = 1; kick(0.6); f.pose = "dead";
     }
@@ -996,7 +1003,7 @@ const RENDER = (function () {
          footprint only, never over a wall's top */
       c.save();
       if (V.floorPath) { c.translate(ox, oy); c.clip(V.floorPath); c.translate(-ox, -oy); }
-      const ms = depthScale(STAND); c.translate(V.vpx, V.vpy); c.scale(ms, ms); c.translate(-V.vpx, -V.vpy);
+      const ms = depthScale(V, STAND); c.translate(V.vpx, V.vpy); c.scale(ms, ms); c.translate(-V.vpx, -V.vpy);
       c.fillStyle = COL.trail;
       c.shadowColor = "rgba(10,10,16,.16)"; c.shadowBlur = cs * 0.12;
       const inset = cs * 0.1;
@@ -1260,7 +1267,7 @@ const RENDER = (function () {
        from it */
     function footDust(f, lx, dir, n) {
       const S0 = V.cs * ANIM.size, ux = Math.cos(f.th), uy = Math.sin(f.th), hs = A.hx < 0 ? -1 : 1, gx = -uy * hs, gy = ux * hs;
-      const q = standAt(f.x + gx * lx * S0 + ux * 0.05 * S0, f.y + gy * lx * S0 + uy * 0.05 * S0, f.th);
+      const q = standAt(V, f.x + gx * lx * S0 + ux * 0.05 * S0, f.y + gy * lx * S0 + uy * 0.05 * S0, f.th);
       puff(q[0], q[1], gx * dir + ux * 0.7, gy * dir + uy * 0.7, n);
     }
     function land(sq, d) { A.landT = A.ac; A.landD = d; A.sq = Math.max(A.sq, sq); footDust(V.fig, 0.2, 1, 2); footDust(V.fig, -0.2, -1, 2); }
@@ -1427,16 +1434,24 @@ const RENDER = (function () {
       c.restore();
       if (m > 0.03) ballShape(c, mx, my, ANIM.ball.r * smooth((m - 0.15) / 0.7), m, p[ROT], A.key === K_DIVE ? Math.PI / 2 : -9, S);
     }
-    function drawFig(c) {
+    /* where the stickman is drawn this frame, or null when it isn't: its anchor on the grid (x, y: the wall under its
+       feet, with a bump's shove), where standAt draws that (dx, dy), the scale there (m), its "up" (th) and how much the
+       face under it turns towards the viewer (vis). drawFig draws exactly this; tools/test-render.js checks it */
+    V.figAt = function () {
       const f = V.fig;
-      if (!f || f.sc <= 0.01 || (A.key === K_DEAD && A.ac - A.deadT >= ANIM.hit.t)) return;
-      const cs = V.cs, ux = Math.cos(f.th), uy = Math.sin(f.th), hx = A.hx >= 0 ? Math.max(0.12, A.hx) : Math.min(-0.12, A.hx), S = cs * ANIM.size * f.sc;
+      if (!f || f.sc <= 0.01 || (A.key === K_DEAD && A.ac - A.deadT >= ANIM.hit.t)) return null;
       let x = f.x, y = f.y;
       const tb = A.ac - A.bumpT;
-      if (tb < ANIM.bump.t) { const e = bumpEnv(tb / ANIM.bump.t) * ANIM.bump.shift * cs; x += DX[A.bd] * e; y += DY[A.bd] * e; }
-      const a = -uy * hx * S, b = ux * hx * S, cc = ux * S, d = uy * S, z = f.k === K_WARP ? f.sc : 1;
-      const q = standAt(x, y, f.th, z), m = depthScale(STAND * z), sh = 0.34 * A.gnd * f.sc * q[2];
-      c.save(); c.translate(q[0], q[1]); c.scale(m, m);
+      if (tb < ANIM.bump.t) { const e = bumpEnv(tb / ANIM.bump.t) * ANIM.bump.shift * V.cs; x += DX[A.bd] * e; y += DY[A.bd] * e; }
+      const z = f.k === K_WARP ? f.sc : 1, q = standAt(V, x, y, f.th, z);
+      return { x: x, y: y, dx: q[0], dy: q[1], m: depthScale(V, STAND * z), th: f.th, vis: q[2] };
+    };
+    function drawFig(c) {
+      const f = V.fig, p = V.figAt();
+      if (!p) return;
+      const cs = V.cs, ux = Math.cos(f.th), uy = Math.sin(f.th), hx = A.hx >= 0 ? Math.max(0.12, A.hx) : Math.min(-0.12, A.hx), S = cs * ANIM.size * f.sc;
+      const a = -uy * hx * S, b = ux * hx * S, cc = ux * S, d = uy * S, sh = 0.34 * A.gnd * f.sc * p.vis;
+      c.save(); c.translate(p.dx, p.dy); c.scale(p.m, p.m);
       if (sh > 0.005) {
         /* the contact shadow: a soft ellipse along the face, under the feet (only on a face that can be seen) */
         c.save(); c.rotate(f.th + Math.PI / 2); c.scale(1, 0.22);
@@ -1448,10 +1463,15 @@ const RENDER = (function () {
     }
 
     /* ---------- one frame ---------- */
-    V.frame = function (dt, time) {
+    /* moves the animation on by dt without drawing (V.frame draws after it; tools/test-render.js plays moves with it) */
+    V.tick = function (dt, time) {
       V.time = time;
-      if (!V.L) return;
+      if (!V.L) return false;
       step(dt); animate(dt);
+      return true;
+    };
+    V.frame = function (dt, time) {
+      if (!V.tick(dt, time)) return;
       const c = ctx, dpr = V.dpr;
       buildRoom(); buildCache();
       /* the room fills the whole canvas, unshaken; then the block (its front face and the maze's top), shaken */
@@ -1492,5 +1512,6 @@ const RENDER = (function () {
     };
     return V;
   }
-  return { create: create, COL: COL };
+  return { create: create, COL: COL, wallView: wallView, standAt: standAt, STAND: STAND };
 })();
+if (typeof module === "object" && module.exports) module.exports = RENDER;
