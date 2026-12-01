@@ -290,7 +290,11 @@ const RENDER = (function () {
     hit: { t: .06 }                       /* the hit pose held for a frame or two as the death burst goes off */
   };
   const FIG = "#FFFFFF";                  /* the runner is pure white (its body and the ball) */
-  const INK = "#1d232b";                  /* the ball's quills, glint and trail, dark on the white ball */
+  /* phasing through a wall it turns into light, like a white speedster (see drawLight): how long its streak lingers
+     behind it (s), the streak's width at its head (cells), how far its lightning crackles either side of it (cells),
+     the wind-up's charge (extra glow at the full wind-up), and the afterglow as it turns back on landing (extra
+     glow, fading over afterT s). Nothing of it is dark */
+  const LIGHTFX = { trail: .16, width: .3, crackle: .13, charge: .7, after: .8, afterT: .32 };
   /* its light: a white glow hugging the white figure, and a faint halo behind it that slowly breathes (steady under
      reduced motion). rgb, the glow's blur (units, at full breath) and the halo's radius (units) and strength */
   const AURA = { rgb: "255,255,255", glow: .34, halo: 1.2, haloA: .6, hz: .45, breathe: .18 };
@@ -416,32 +420,12 @@ const RENDER = (function () {
     const a = Math.atan2(dy, dx), co = (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), k = Math.acos(Math.max(-1, Math.min(1, co))) * dir;
     c.moveTo(ax, ay); c.lineTo(ax + Math.cos(a + k) * l1, ay + Math.sin(a + k) * l1); c.lineTo(ax + dx, ay + dy);
   }
-  /* the curled-up stickman: solid white ball glowing with the figure's light (see AURA), three dark quills that turn
-     with the spin, a dark glint that doesn't, and (full motion only) a fading trail behind it. ta = direction of
-     travel (rad), < -2 none. blur = the glow's shadowBlur (device px) */
-  function ballShape(c, cx, cy, Rb, m, rot, ta, blur) {
-    if (!RM && m > .5 && ta > -2) {
-      c.strokeStyle = INK; c.lineCap = "round";
-      const bx = Math.cos(ta), by = Math.sin(ta);
-      for (let i = 1; i <= 3; i++) {
-        c.beginPath(); c.arc(cx - i * .11 * bx, cy - i * .11 * by, Rb * (1 - i * .06), ta + Math.PI * .6, ta + Math.PI * 1.4);
-        c.globalAlpha = (.34 - i * .09) * (m - .5) * 2; c.lineWidth = .075 - i * .015; c.stroke();
-      }
-      c.globalAlpha = 1;
-    }
+  /* the curled-up stickman as it turns into light or back out of it (a phase, see drawLight): a ball of white light,
+     glowing with the figure's light (see AURA). blur = the glow's shadowBlur (device px) */
+  function ballShape(c, cx, cy, Rb, blur) {
     c.beginPath(); c.arc(cx, cy, Rb, 0, TAU); c.fillStyle = FIG;
     c.shadowColor = "rgba(" + AURA.rgb + ",.95)"; c.shadowBlur = blur; c.fill();
     c.shadowBlur = 0; c.shadowColor = "rgba(0,0,0,0)";
-    c.globalAlpha = m; c.strokeStyle = INK;
-    c.beginPath();
-    for (let i = 0; i < 3; i++) {
-      const a = rot + i * T3;
-      c.moveTo(cx + Math.cos(a) * Rb * .2, cy + Math.sin(a) * Rb * .2);
-      c.quadraticCurveTo(cx + Math.cos(a + .45) * Rb * .62, cy + Math.sin(a + .45) * Rb * .62, cx + Math.cos(a + 1.15) * Rb * .8, cy + Math.sin(a + 1.15) * Rb * .8);
-    }
-    c.lineWidth = .05; c.lineCap = "round"; c.stroke();
-    c.beginPath(); c.arc(cx, cy, Rb * .78, .3, .95); c.lineWidth = .045; c.stroke();
-    c.globalAlpha = 1;
   }
   /* a bump's shape over its length (0..1): a lean out and back, then a small recoil the other way */
   function bumpEnv(q) { return q <= 0 || q >= 1 ? 0 : q < 0.6 ? Math.sin(Math.PI * q / 0.6) : -0.3 * Math.sin(Math.PI * (q - 0.6) / 0.4); }
@@ -515,7 +499,7 @@ const RENDER = (function () {
     };
     V.setLevel = function (L, st) {
       V.L = L; V.vs = R.clone(st); V.anim = null; V.parts = []; V.rings = []; V.dead = null; V.won = false; V.flash = 0;
-      V.notes = []; V.noteT = 0.4; A.ear = null; V.chestOpenT = -9; V.sprites = {}; V.swT = -9;
+      V.notes = []; V.noteT = 0.4; A.ear = null; V.trailL = []; V.lightAt = null; A.glowT = -9; V.chestOpenT = -9; V.sprites = {}; V.swT = -9;
       V.paintT = {}; V.cacheKey = ""; V.sawShow = null; V.layout();
       V.fig = poseAt(st.c, st.a, st.f); V.fig.pose = "idle";
       /* a fresh stickman: no blend, no pending reactions, the same idle actions every time */
@@ -532,8 +516,13 @@ const RENDER = (function () {
       return { x: cx(c) + DX[a] * V.cs / 2, y: cy(c) + DY[a] * V.cs / 2, th: angOf(R.opp(a)), h: hand(a, f), sc: 1, pose: "idle" };
     }
     const open = function (i) { return i >= 0 && !R.solid(V.L, V.vs, i); };
-    /* a ring where the stickman meets a wall (in direction a from its cell), at its depth */
-    const ringAt = function (x, y, a, life) { const q = standAt(V, x, y, angOf(R.opp(a))); V.rings.push({ x: q[0], y: q[1], r: 0, col: COL.ink, life: life, t: 0 }); };
+    /* a flash of white light where the stickman turns into light to phase through a wall, or back out of it (on the
+       wall in direction a from its cell, at its depth): a ring of light and sparks thrown off (see sparks) */
+    const flashAt = function (x, y, a, life) {
+      const q = standAt(V, x, y, angOf(R.opp(a)));
+      V.rings.push({ x: q[0], y: q[1], r: 0, col: "#FFFFFF", life: life, t: 0, lt: true });
+      sparks(q[0], q[1], 12, 1);
+    };
 
     /* ---------- the move animation ----------
        segs: { t0, d, kind, put(u, fig) } ; fx: [{ at, fn }]. put(u) places the stickman u (0..1) of the way through a
@@ -639,14 +628,15 @@ const RENDER = (function () {
             const from = P0();
             diveH = R.isPerp(e.s, cur.a) ? hand(cur.a, e.s) : from.h;
             (function (h) { addSeg("wind", 0.16, cur, function (u, f) { f.x = from.x; f.y = from.y; f.th = from.th; f.h = h; f.k = K_WIND; }); })(diveH);
-            (function (c, a) { at(function () { ringAt(cx(c) + DX[a] * cs / 2, cy(c) + DY[a] * cs / 2, a, 0.35); }); })(cur.c, dive.s === cur.a ? cur.a : dive.s);
+            (function (c, a) { at(function () { flashAt(cx(c) + DX[a] * cs / 2, cy(c) + DY[a] * cs / 2, a, 0.35); }); })(cur.c, dive.s === cur.a ? cur.a : dive.s);
             break;
           }
           case "phase": {
             /* launch head first (pitching forward into the dive, with a little hop when it dives into the wall it
-               stands on), curl into the ball, roll through every wall, unroll on the far side. Only seen over open
-               floor, so the ball rolls in and out of the walls. "Up" ends as the dive's direction, which is the
-               landing's up, so nothing turns at the landing; the facing settles while it is a ball */
+               stands on) in a flash, turn into light and streak through every wall like a white speedster, turn
+               back on the far side in another flash (see drawLight). Its body is only seen over open floor; the
+               light shows through the walls. "Up" ends as the dive's direction, which is the landing's up, so nothing
+               turns at the landing; the facing settles while it is light */
             const d = dive ? dive.s : R.opp(e.a), hD = dive ? diveH : P0().h, Dv = ANIM.dive;
             const from = P0(), to = poseAt(e.c, e.a, e.f), thL = angOf(d);
             const ex = cx(cur.c) + DX[d] * cs / 2, ey = cy(cur.c) + DY[d] * cs / 2;
@@ -658,7 +648,7 @@ const RENDER = (function () {
               f.th = lerpAng(from.th, thL, smooth(u / Dv.tuck[1]), hD);
               f.h = u < Dv.tuck[1] ? hD : to.h; f.hs = u >= Dv.tuck[1]; f.k = K_DIVE;
             });
-            (function (c, a) { at(function () { ringAt(cx(c) + DX[a] * cs / 2, cy(c) + DY[a] * cs / 2, a, 0.4); }); })(e.c, e.a);
+            (function (c, a) { at(function () { flashAt(cx(c) + DX[a] * cs / 2, cy(c) + DY[a] * cs / 2, a, 0.4); }); })(e.c, e.a);
             dive = null;
             break;
           }
@@ -758,6 +748,14 @@ const RENDER = (function () {
 
     /* ---------- effects ---------- */
     function paintCell(c) { V.vs.trail[V.L.bit[c] >> 5] |= 1 << (V.L.bit[c] & 31); V.paintT[c] = V.time; }
+    /* white sparks of light thrown off as the stickman turns into light or back (drawn as short glowing streaks) */
+    function sparks(x, y, n, sp) {
+      if (RM) n = Math.ceil(n / 3);
+      for (let i = 0; i < n; i++) {
+        const an = Math.random() * TAU, v = (0.5 + Math.random()) * sp * V.cs * 2.6;
+        V.parts.push({ x: x, y: y, vx: Math.cos(an) * v, vy: Math.sin(an) * v, life: 0.22 + Math.random() * 0.22, t: 0, col: "#FFFFFF", sz: V.cs * 0.035, lt: true });
+      }
+    }
     function burst(x, y, col, n, sp, chunky) {
       for (let i = 0; i < n; i++) {
         const an = Math.random() * TAU, v = (0.4 + Math.random()) * sp * V.cs * 2.2;
@@ -2714,7 +2712,12 @@ const RENDER = (function () {
       const q = standAt(V, f.x + gx * lx * S0 + ux * 0.05 * S0, f.y + gy * lx * S0 + uy * 0.05 * S0, f.th);
       puff(q[0], q[1], gx * dir + ux * 0.7, gy * dir + uy * 0.7, n);
     }
-    function land(sq, d) { A.landT = A.ac; A.landD = d; A.sq = Math.max(A.sq, sq); footDust(V.fig, 0.2, 1, 2); footDust(V.fig, -0.2, -1, 2); }
+    /* a landing: squash and a crouch, and dust from its feet; out of light (a phase), no dust but an afterglow */
+    function land(sq, d, light) {
+      A.landT = A.ac; A.landD = d; A.sq = Math.max(A.sq, sq);
+      if (light) { A.glowT = A.ac; return; }
+      footDust(V.fig, 0.2, 1, 2); footDust(V.fig, -0.2, -1, 2);
+    }
 
     function animate(dt) {
       const f = V.fig; if (!f) return;
@@ -2751,7 +2754,7 @@ const RENDER = (function () {
           if (was === K_RUN || was === K_AIR) { A.brakeT = ac; A.sq = Math.max(A.sq, An.brake.sq); footDust(f, 0.44, 1, 3); }
           else if (was === K_PLANT) land(An.plant.sq, An.plant.land);
           else if (was === K_HOP) land(An.hop.sq, An.hop.land);
-          else if (was === K_DIVE) land(An.dive.sq, An.dive.land);
+          else if (was === K_DIVE) land(An.dive.sq, An.dive.land, true);
           else if (was === K_HOLD) { A.braceT = ac; A.sq = Math.max(A.sq, An.hold.sq); A.kick = An.hold.jerk * 0.7; }
         }
         if ((k === K_RUN || k === K_AIR) && was !== K_RUN && was !== K_AIR) {
@@ -2886,7 +2889,7 @@ const RENDER = (function () {
         headphones(c, p[HEAD], p[HEAD + 1], (p[HEAD] - nx) / ul, (p[HEAD + 1] - ny) / ul, S);
       }
       c.restore();
-      if (m > 0.03) ballShape(c, mx, my, ANIM.ball.r * smooth((m - 0.15) / 0.7), m, p[ROT], A.key === K_DIVE ? Math.PI / 2 : -9, blur);
+      if (m > 0.03) ballShape(c, mx, my, ANIM.ball.r * smooth((m - 0.15) / 0.7), blur);
     }
     /* where the stickman is drawn this frame, or null when it isn't: its anchor on the grid (x, y: the wall under its
        feet, with a bump's shove), where standAt draws that (dx, dy), the scale there (m), its "up" (th) and how much the
@@ -2913,20 +2916,79 @@ const RENDER = (function () {
         g.addColorStop(0, "rgba(46,56,70," + sh + ")"); g.addColorStop(1, "rgba(46,56,70,0)");
         c.fillStyle = g; c.beginPath(); c.arc(0, 0, cs * 0.3, 0, TAU); c.fill(); c.restore();
       }
-      /* its light (see AURA): the halo, a soft white disc behind the middle of its body, breathing slowly */
-      const br = RM ? 1 : 1 + AURA.breathe * Math.sin(TAU * AURA.hz * V.time), D = A.D;
-      const hmx = (D[HIP] + D[NECK]) / 2 * hx, hmy = (D[HIP + 1] + D[NECK + 1]) / 2, hr = AURA.halo * S * br;
+      /* its light (see AURA): the halo, a soft white disc behind the middle of its body, breathing slowly; charging up
+         as it winds up to phase, and glowing on as it turns back out of light (see drawLight) */
+      const lt = lightAmount(), ag = (A.ac - A.glowT) / LIGHTFX.afterT;
+      const boost = 1 + (A.key === K_WIND && f.u !== undefined ? LIGHTFX.charge * smooth(f.u) : 0) + (ag >= 0 && ag < 1 ? LIGHTFX.after * (1 - smooth(ag)) : 0) + lt * LIGHTFX.after;
+      const breath = RM ? 1 : 1 + AURA.breathe * Math.sin(TAU * AURA.hz * V.time), br = breath * boost, D = A.D;
+      /* the halo keeps its size (only the breath swells it), brightens with the boost, and gives way to the light */
+      const hmx = (D[HIP] + D[NECK]) / 2 * hx, hmy = (D[HIP + 1] + D[NECK + 1]) / 2, hr = AURA.halo * S * breath, ha = Math.min(1, AURA.haloA * br) * (1 - lt);
       const gx = -uy * hmx * S + ux * hmy * S, gy = ux * hmx * S + uy * hmy * S;
       const hg = c.createRadialGradient(gx, gy, 0, gx, gy, hr);
-      hg.addColorStop(0, "rgba(" + AURA.rgb + "," + AURA.haloA * br + ")"); hg.addColorStop(0.45, "rgba(" + AURA.rgb + "," + AURA.haloA * br * 0.4 + ")"); hg.addColorStop(1, "rgba(" + AURA.rgb + ",0)");
+      hg.addColorStop(0, "rgba(" + AURA.rgb + "," + ha + ")"); hg.addColorStop(0.45, "rgba(" + AURA.rgb + "," + ha * 0.4 + ")"); hg.addColorStop(1, "rgba(" + AURA.rgb + ",0)");
       c.fillStyle = hg; c.beginPath(); c.arc(gx, gy, hr, 0, TAU); c.fill();
-      c.transform(a, b, cc, d, 0, 0); body(c, S, AURA.glow * S * p.m * V.dpr * br); c.restore();
+      c.transform(a, b, cc, d, 0, 0);
+      if (lt < 0.99) { c.globalAlpha = 1 - lt; body(c, S, AURA.glow * S * p.m * V.dpr * br); c.globalAlpha = 1; }
+      c.restore();
       /* where its head is on screen (its pose put through the same squash, rotation and frame body() draws with), its
          up and facing there, and px per cell: the music notes come out of the headphones here (see music) */
       const st = D[STR], sx = (1 + A.sq * 0.2 - st * 0.5) * A.wx, sy = (1 - A.sq * 0.26 + st) * A.wy;
       const mx = (D[HIP] + D[NECK]) / 2, my = (D[HIP + 1] + D[NECK + 1]) / 2, cr = Math.cos(D[ROT]), sr = Math.sin(D[ROT]);
       const lx = D[HEAD] - mx, ly = D[HEAD + 1] - my, qx = (mx + lx * cr - ly * sr) * sx, qy = (my + lx * sr + ly * cr) * sy, sg = hx < 0 ? -1 : 1;
       A.ear = { x: p.dx + (a * qx + cc * qy) * p.m, y: p.dy + (b * qx + d * qy) * p.m, ux: ux, uy: uy, fx: -uy * sg, fy: ux * sg, s: cs * f.sc * p.m };
+      /* where the middle of its body is on screen, and how much of it is light now (drawLight draws the light there) */
+      V.lightAt = { x: p.dx + (a * mx * sx + cc * my * sy) * p.m, y: p.dy + (b * mx * sx + d * my * sy) * p.m, a: lt };
+    }
+    /* how much of the stickman is light (0..1): in a phase, from just after it launches until just before it lands */
+    function lightAmount() {
+      const f = V.fig;
+      if (A.key !== K_DIVE || !f || f.u === undefined) return 0;
+      return smooth((f.u - 0.04) / 0.1) * (1 - smooth((f.u - 0.8) / 0.14));
+    }
+    /* the stickman as light, phasing through walls like a white speedster: a tapered streak of white light along
+       where it has just been (its last LIGHTFX.trail s), lightning crackling round it, and a bright point where it is
+       now. Drawn after the stickman and over the walls (light shows through them); nothing of it is dark. With
+       reduced motion, no lightning */
+    function drawLight(c) {
+      const now = V.time, tr = V.trailL || (V.trailL = []), Lp = V.lightAt, cs = V.cs;
+      if (Lp && Lp.a > 0.01) tr.push({ x: Lp.x, y: Lp.y, t: now, a: Lp.a });
+      while (tr.length && (now - tr[0].t > LIGHTFX.trail || now < tr[0].t)) tr.shift();
+      if (tr.length > 1) {
+        /* the streak: a tapered ribbon, widest at its head, each point as bright as the light was there */
+        const L = [], Rt = [], n = tr.length;
+        for (let i = 0; i < n; i++) {
+          const q = tr[i], o = tr[Math.min(n - 1, i + 1)], pq = tr[Math.max(0, i - 1)], dx = o.x - pq.x, dy = o.y - pq.y, l = Math.hypot(dx, dy) || 1;
+          const w = cs * LIGHTFX.width * 0.5 * Math.pow(1 - (now - q.t) / LIGHTFX.trail, 0.6) * q.a;
+          L.push([q.x - dy / l * w, q.y + dx / l * w]); Rt.push([q.x + dy / l * w, q.y - dx / l * w]);
+        }
+        c.save(); c.fillStyle = "#FFFFFF";
+        c.shadowColor = "rgba(255,255,255,.95)"; c.shadowBlur = cs * 0.35 * V.dpr;
+        c.beginPath(); c.moveTo(L[0][0], L[0][1]);
+        for (let i = 1; i < n; i++) c.lineTo(L[i][0], L[i][1]);
+        for (let i = n - 1; i >= 0; i--) c.lineTo(Rt[i][0], Rt[i][1]);
+        c.closePath(); c.fill();
+        /* lightning: two jagged threads of light round it, new every frame, so it crackles */
+        if (!RM) {
+          c.strokeStyle = "rgba(255,255,255,.95)"; c.lineWidth = Math.max(1, cs * 0.022); c.lineJoin = "round"; c.shadowBlur = cs * 0.12 * V.dpr;
+          for (let k = 0; k < 2; k++) {
+            c.beginPath();
+            for (let i = 0; i < n; i++) {
+              const q = tr[i], o = tr[Math.min(n - 1, i + 1)], pq = tr[Math.max(0, i - 1)], dx = o.x - pq.x, dy = o.y - pq.y, l = Math.hypot(dx, dy) || 1;
+              const j = (Math.random() * 2 - 1) * cs * LIGHTFX.crackle * q.a * (1 - (now - q.t) / LIGHTFX.trail);
+              const x = q.x - dy / l * j, y = q.y + dx / l * j;
+              i ? c.lineTo(x, y) : c.moveTo(x, y);
+            }
+            c.stroke();
+          }
+        }
+        c.restore();
+      }
+      /* the point of light it is now */
+      if (Lp && Lp.a > 0.01) {
+        glow(c, Lp.x, Lp.y, cs * 0.5, "255,255,255", 0.7 * Lp.a);
+        c.save(); c.globalAlpha = Lp.a; c.fillStyle = "#FFFFFF"; c.shadowColor = "rgba(255,255,255,1)"; c.shadowBlur = cs * 0.18 * V.dpr;
+        c.beginPath(); c.arc(Lp.x, Lp.y, cs * LIGHTFX.width * 0.55, 0, TAU); c.fill(); c.restore();
+      }
     }
     /* the music (see NOTES): now and then a note pops out of the headphones while it is up and about (not curled into
        the ball, going through a portal or dead); every note floats on, sways and fades, wherever it is now */
@@ -2979,15 +3041,21 @@ const RENDER = (function () {
       drawDynamic(c, time);
       /* the stickman, seen only over open floor: it is down among the walls (see drawFig), so their tops, nearer, hide
          whatever of it is behind them; and so a dive rolls in and out of the walls */
+      V.lightAt = null;
       if (V.fig) { c.save(); c.translate(V.ox, V.oy); c.clip(V.floorPath); c.translate(-V.ox, -V.oy); drawFig(c); c.restore(); }
+      /* the stickman as light while it phases, over the walls round it (see drawLight) */
+      drawLight(c);
       /* the music it is listening to, over everything round it (not hidden by the walls: it floats up out of the maze) */
       music(c, dt);
       /* rings and particles */
       for (let i = V.rings.length - 1; i >= 0; i--) {
         const r = V.rings[i]; r.t += dt; const u = r.t / r.life;
         if (u >= 1) { V.rings.splice(i, 1); continue; }
+        /* a ring of light (a phase's flash) glows: a burst of white under it, the ring itself blurred with light */
+        if (r.lt) glow(c, r.x, r.y, V.cs * (0.35 + easeOut(u) * 0.7), "255,255,255", 1 - u);
         c.strokeStyle = r.col; c.globalAlpha = 1 - u; c.lineWidth = Math.max(1.5, V.cs * 0.07 * (1 - u));
-        c.beginPath(); c.arc(r.x, r.y, V.cs * (0.15 + easeOut(u) * 0.75), 0, TAU); c.stroke(); c.globalAlpha = 1;
+        if (r.lt) { c.shadowColor = "rgba(255,255,255,1)"; c.shadowBlur = V.cs * 0.15 * V.dpr; }
+        c.beginPath(); c.arc(r.x, r.y, V.cs * (0.15 + easeOut(u) * 0.75), 0, TAU); c.stroke(); c.globalAlpha = 1; c.shadowBlur = 0;
       }
       for (let i = V.parts.length - 1; i >= 0; i--) {
         const p = V.parts[i]; p.t += dt;
@@ -3001,6 +3069,13 @@ const RENDER = (function () {
           c.globalAlpha = 1; continue;
         }
         p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= Math.pow(0.04, dt); p.vy *= Math.pow(0.04, dt);
+        if (p.lt) {
+          /* a spark of light: a short glowing streak along its flight */
+          glow(c, p.x, p.y, V.cs * 0.14, "255,255,255", 0.55 * (1 - k));
+          c.globalAlpha = 1 - k; c.strokeStyle = "#FFFFFF"; c.lineWidth = p.sz; c.lineCap = "round";
+          c.beginPath(); c.moveTo(p.x - p.vx * 0.05, p.y - p.vy * 0.05); c.lineTo(p.x, p.y); c.stroke(); c.globalAlpha = 1;
+          continue;
+        }
         c.globalAlpha = (1 - k) * (p.al || 1); c.fillStyle = p.col;
         if (p.sq) c.fillRect(p.x - p.sz / 2, p.y - p.sz / 2, p.sz, p.sz); else { c.beginPath(); c.arc(p.x, p.y, p.sz, 0, TAU); c.fill(); }
         c.globalAlpha = 1;
