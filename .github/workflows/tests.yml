@@ -1,0 +1,19 @@
+# Runs the project's tests on every push and pull request. No dependencies: plain Node on the repository as it is.
+#   test-rules.js    the movement rules
+#   check-levels.js  every level, card and the home demo against the rules and the solver
+#   test-render.js   where the stickman is drawn: never on a wall's top, in any map (a redrawn level included)
+name: tests
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/test-rules.js
+      - run: node tools/check-levels.js
+      - run: node tools/test-render.js

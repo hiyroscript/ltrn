@@ -105,6 +105,7 @@ js/levels.js     OBSTACLES, the 30 LEVELS, the obstacle-card DEMOS and the HOME_
 js/render.js     RENDER: draws a maze (in its Practice Ground room) and the stickman on a canvas and animates a move's events
 js/game.js       screens, cards, HUD, input, saved progress and the main loop
 tools/           the solver, the tests and the level tools (Node, no dependencies)
+.github/         the workflow that runs the tests on every push and pull request
 ```
 
 **How the pieces fit.** `rules.js` is the single source of truth for movement: `RULES.move(level, state, direction)` applies one swipe to a state and returns the list of events it caused (cells painted, each cell of a dash, a phase, a plant, a death, the win). It touches no DOM, so it loads in Node as well as the browser. `levels.js` is pure data. `render.js` draws a level on a canvas and plays a move's events back as an animation; the game, the home screen's demo and each obstacle card's preview get their own view. `game.js` owns everything else: the screens, the overlay cards, the HUD, keyboard and swipe input, saved progress and the `requestAnimationFrame` loop. Every move the player makes, and every demo, goes through `RULES.move`.
@@ -121,12 +122,14 @@ Each level's `sol` is one solution that fills exactly `par` cells, written as `U
 
 ## Tools
 
-All of them call `RULES` directly, so they play exactly the game the player plays:
+All of them call `RULES` directly, so they play exactly the game the player plays (`test-render.js` also drives `RENDER`'s own view, with no canvas). GitHub Actions runs the three tests on every push and pull request (`.github/workflows/tests.yml`), so a change to a level or to the drawing that breaks one of them is caught:
 
 ```bash
 node tools/test-rules.js     # tests for the movement rules: the dash, phasing, the trail, every obstacle
 node tools/check-levels.js   # every level's sol reaches the chest filling par cells, and par and sol are what the
                              # solver finds; every obstacle card's preview and the home demo play out as stated
+node tools/test-render.js    # the stickman is never drawn standing on a wall's top: every place it could stand in
+                             # every map (and in random mazes), and the real view playing every level frame by frame
 node tools/solve.js [n ...]  # the optimal solver: par and one optimal sol for each level, compared with levels.js
 node tools/gen.js [n|all]    # measures a level: choices, traps, dives, whether each obstacle matters
 ```
