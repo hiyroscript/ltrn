@@ -80,7 +80,7 @@ const RENDER = (function () {
 
   /* ---------------- the stickman ----------------
      Ported from hiyroscript/shkr (js/render.js, "the stickman") without the scarf: the same proportions, silhouette
-     (here white with a thin dark outline), stroke weights, two-bone IK (knees forward, elbows back), pose channels,
+     (here white, with a white glow of light round it), stroke weights, two-bone IK (knees forward, elbows back), pose channels,
      offset blending, springs and the curled-up ball. It is seen in profile, facing along the wall it stands on.
      View-only: it reads the view's segments, the fig and the frame time and never writes RULES state, so the game, the
      home demo and the cards' previews play the same moves every time. Units are shkr's world units (the runner is 1.7
@@ -142,9 +142,10 @@ const RENDER = (function () {
     hit: { t: .06 }                       /* the hit pose held for a frame or two as the death burst goes off */
   };
   const FIG = "#FFFFFF";                  /* the runner is pure white (its body and the ball) */
-  const INK = "#1d232b";                  /* its thin dark outline (so it stands out on the light grey walls), the ball's quills */
-  /* the outline's width on each side of a stroke (units), from S (css px per unit): thin, but never under ~.75px */
-  function edgeW(S) { return Math.max(0.75 / S, 0.03); }
+  const INK = "#1d232b";                  /* the ball's quills, glint and trail, dark on the white ball */
+  /* its light: a white glow hugging the white figure, and a faint halo behind it that slowly breathes (steady under
+     reduced motion). rgb, the glow's blur (units, at full breath) and the halo's radius (units) and strength */
+  const AURA = { rgb: "255,255,255", glow: .34, halo: 1.2, haloA: .6, hz: .45, breathe: .18 };
   const PHONES = "#000";                  /* its headphones */
   /* black headphones on the head (centre x, y; ux, uy: the head's up, from the neck through it), seen side on like
      the rest of the figure: the near ear cup on the side of the head, a little behind its middle, and the band from
@@ -248,10 +249,10 @@ const RENDER = (function () {
     const a = Math.atan2(dy, dx), co = (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), k = Math.acos(Math.max(-1, Math.min(1, co))) * dir;
     c.moveTo(ax, ay); c.lineTo(ax + Math.cos(a + k) * l1, ay + Math.sin(a + k) * l1); c.lineTo(ax + dx, ay + dy);
   }
-  /* the curled-up stickman: solid white ball with the figure's thin dark outline, three dark quills that turn with the
-     spin, a dark glint that doesn't, and (full motion only) a fading trail behind it. ta = direction of travel (rad),
-     < -2 none. px = css px per unit (for the outline) */
-  function ballShape(c, cx, cy, Rb, m, rot, ta, px) {
+  /* the curled-up stickman: solid white ball glowing with the figure's light (see AURA), three dark quills that turn
+     with the spin, a dark glint that doesn't, and (full motion only) a fading trail behind it. ta = direction of
+     travel (rad), < -2 none. blur = the glow's shadowBlur (device px) */
+  function ballShape(c, cx, cy, Rb, m, rot, ta, blur) {
     if (!RM && m > .5 && ta > -2) {
       c.strokeStyle = INK; c.lineCap = "round";
       const bx = Math.cos(ta), by = Math.sin(ta);
@@ -261,11 +262,9 @@ const RENDER = (function () {
       }
       c.globalAlpha = 1;
     }
-    /* the outline: a dark disc a little larger, the white ball over it (the outline grows in with the ball) */
-    c.globalAlpha = Math.min(1, m * 2);
-    c.beginPath(); c.arc(cx, cy, Rb + Math.min(edgeW(px), Rb * .25), 0, TAU); c.fillStyle = INK; c.fill();
-    c.globalAlpha = 1;
-    c.beginPath(); c.arc(cx, cy, Rb, 0, TAU); c.fillStyle = FIG; c.fill();
+    c.beginPath(); c.arc(cx, cy, Rb, 0, TAU); c.fillStyle = FIG;
+    c.shadowColor = "rgba(" + AURA.rgb + ",.95)"; c.shadowBlur = blur; c.fill();
+    c.shadowBlur = 0; c.shadowColor = "rgba(0,0,0,0)";
     c.globalAlpha = m; c.strokeStyle = INK;
     c.beginPath();
     for (let i = 0; i < 3; i++) {
@@ -1408,8 +1407,9 @@ const RENDER = (function () {
 
     /* ---------- the stickman, drawn ----------
        In its own frame: x along its facing (hx mirrors it, and squeezes it edge-on while it turns round), y up from the
-       wall it stands on, in units of ANIM.size cells. Drawn once, white with a thin dark outline, over floor and walls
-       alike: the outline keeps it clear of the light grey Practice Ground walls and floor (see MAZE).
+       wall it stands on, in units of ANIM.size cells. Drawn once, white with its light round it (a white glow and a faint
+       breathing halo, see AURA), over floor and walls alike: the light keeps it clear of the light grey Practice Ground
+       walls and floor (see MAZE) and of its own white trail.
        The walls are tall (see buildCache), and it stands halfway down them (STAND), not on their top edges: it is
        drawn moved towards the walls' vanishing point to that depth (and scaled to it), so its feet are on the middle
        of the face it stands on, with a soft contact shadow under them while they are on a wall (A.gnd). Where that
@@ -1417,8 +1417,8 @@ const RENDER = (function () {
        never on its top (see standAt). Where it is and how it moves
        are unchanged; only where that is drawn. Going into a portal it rises to the tops, where the portals are, as it
        shrinks into the point */
-    /* shkr's drawPose without the scarf. S: css px per unit */
-    function body(c, S) {
+    /* shkr's drawPose without the scarf. S: css px per unit; blur: its glow's shadowBlur (device px, see AURA) */
+    function body(c, S, blur) {
       const p = A.D, st = p[STR], m = p[BALL];
       c.scale((1 + A.sq * 0.2 - st * 0.5) * A.wx, (1 - A.sq * 0.26 + st) * A.wy);
       const hx = p[HIP], hy = p[HIP + 1], nx = p[NECK], ny = p[NECK + 1], mx = (hx + nx) / 2, my = (hy + ny) / 2;
@@ -1426,11 +1426,10 @@ const RENDER = (function () {
       if (p[ROT]) { c.translate(mx, my); c.rotate(p[ROT]); c.translate(-mx, -my); }
       c.lineCap = "round"; c.lineJoin = "round";
       if (m < 0.97) {
-        /* white silhouette with a thin dark outline: the whole figure is drawn once in INK, each stroke a little wider
-           (e on each side), then again in white over it, so the outline runs round the figure and not
-           between its parts: the limbs (far arm, far leg, near leg, near arm), a thicker torso, the head and its
-           headphones */
-        const shx = nx + (hx - nx) * 0.1, shy = ny + (hy - ny) * 0.1, e = edgeW(S);
+        /* white silhouette with its light round it: the whole figure is drawn once glowing (a white shadowBlur), then
+           again in plain white over it, so the glow lies round the figure and never tints it where its parts
+           overlap: the limbs (far arm, far leg, near leg, near arm), a thicker torso, the head; then its headphones */
+        const shx = nx + (hx - nx) * 0.1, shy = ny + (hy - ny) * 0.1;
         const limbs = function (w) {
           c.beginPath();
           ik(c, shx, shy, p[H2], p[H2 + 1], 0.3, 0.3, p[ED]); ik(c, hx, hy, p[F2], p[F2 + 1], 0.44, 0.44, p[KD]);
@@ -1439,15 +1438,16 @@ const RENDER = (function () {
         };
         const torso = function (w) { c.beginPath(); c.moveTo(hx, hy); c.lineTo(nx, ny); c.lineWidth = w; c.stroke(); };
         const head = function (r) { c.beginPath(); c.arc(p[HEAD], p[HEAD + 1], r, 0, TAU); c.fill(); };
-        c.strokeStyle = c.fillStyle = INK;
-        limbs(0.132 + 2 * e); torso(0.172 + 2 * e); head(0.22 + e);
         c.strokeStyle = c.fillStyle = FIG;
+        c.shadowColor = "rgba(" + AURA.rgb + ",.95)"; c.shadowBlur = blur;
+        limbs(0.132); torso(0.172); head(0.22);
+        c.shadowBlur = 0; c.shadowColor = "rgba(0,0,0,0)";
         limbs(0.132); torso(0.172); head(0.22);
         const ul = Math.hypot(p[HEAD] - nx, p[HEAD + 1] - ny) || 1;
         headphones(c, p[HEAD], p[HEAD + 1], (p[HEAD] - nx) / ul, (p[HEAD + 1] - ny) / ul, S);
       }
       c.restore();
-      if (m > 0.03) ballShape(c, mx, my, ANIM.ball.r * smooth((m - 0.15) / 0.7), m, p[ROT], A.key === K_DIVE ? Math.PI / 2 : -9, S);
+      if (m > 0.03) ballShape(c, mx, my, ANIM.ball.r * smooth((m - 0.15) / 0.7), m, p[ROT], A.key === K_DIVE ? Math.PI / 2 : -9, blur);
     }
     /* where the stickman is drawn this frame, or null when it isn't: its anchor on the grid (x, y: the wall under its
        feet, with a bump's shove), where standAt draws that (dx, dy), the scale there (m), its "up" (th) and how much the
@@ -1474,7 +1474,14 @@ const RENDER = (function () {
         g.addColorStop(0, "rgba(46,56,70," + sh + ")"); g.addColorStop(1, "rgba(46,56,70,0)");
         c.fillStyle = g; c.beginPath(); c.arc(0, 0, cs * 0.3, 0, TAU); c.fill(); c.restore();
       }
-      c.transform(a, b, cc, d, 0, 0); body(c, S); c.restore();
+      /* its light (see AURA): the halo, a soft white disc behind the middle of its body, breathing slowly */
+      const br = RM ? 1 : 1 + AURA.breathe * Math.sin(TAU * AURA.hz * V.time), D = A.D;
+      const hmx = (D[HIP] + D[NECK]) / 2 * hx, hmy = (D[HIP + 1] + D[NECK + 1]) / 2, hr = AURA.halo * S * br;
+      const gx = -uy * hmx * S + ux * hmy * S, gy = ux * hmx * S + uy * hmy * S;
+      const hg = c.createRadialGradient(gx, gy, 0, gx, gy, hr);
+      hg.addColorStop(0, "rgba(" + AURA.rgb + "," + AURA.haloA * br + ")"); hg.addColorStop(0.45, "rgba(" + AURA.rgb + "," + AURA.haloA * br * 0.4 + ")"); hg.addColorStop(1, "rgba(" + AURA.rgb + ",0)");
+      c.fillStyle = hg; c.beginPath(); c.arc(gx, gy, hr, 0, TAU); c.fill();
+      c.transform(a, b, cc, d, 0, 0); body(c, S, AURA.glow * S * p.m * V.dpr * br); c.restore();
     }
 
     /* ---------- one frame ---------- */
