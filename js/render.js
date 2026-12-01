@@ -18,25 +18,24 @@ const RENDER = (function () {
   /* ---------------- the maze's look ----------------
      Ported from Alva's Practice Ground (hiyroscript/alva, js/stages/practice-theme.js): the same pale, cool-grey
      simulation-room material built from one square grid (thin minor lines on every cell, stronger major lines every
-     GRID cells, a darker axis through the centre), its palette, lit edges, seams, contact shadow, ruler and panel
-     joints. The maze is a raised training block standing in that room, seen from a little above and in front and lit
-     from the top left: wall cells are raised blocks of the material, floor cells the block's sunken top, and below the
-     maze hangs the block's front face. Canvas 2D only, no 3D: depth comes from gradients, bevels and soft shadows drawn
-     inside each cell's own rectangle, and from the room and the front face drawn outside the maze. Cells never move.
+     GRID cells, a darker axis through the centre), its palette, lit edges, seams and contact shadow. The maze is a
+     training block set in that room's gridded wall, the wall all round it alike (above, below and beside), seen from a
+     little above and in front and lit from the top left: wall cells are tall blocks of the material, floor cells lie a
+     wall's height below their tops. Canvas 2D only, no 3D: depth comes from perspective, gradients, bevels and soft
+     shadows drawn inside each cell's own rectangle, and from the room drawn outside the maze. Cells never move.
      COL above stays as it was for everything drawn on top (obstacles, chests, the trail, the stickman). */
   const MAZE = {
-    wall: [[0, "#f4f6f8"], [1, "#e2e6eb"]],     /* the room's back wall, canvas top -> seam (the maze's top edge) */
-    pit: [[0, "#e2e6eb"], [1, "#c3cad2"]],      /* the back wall below the seam, seam -> canvas bottom */
-    occlusion: [[0, "rgba(46,56,70,0)"], [1, "rgba(46,56,70,.07)"]],   /* contact shadow on the wall over the block */
+    wall: [[0, "#f4f6f8"], [1, "#e2e6eb"]],     /* the room's wall, from the canvas's edge (top or bottom) -> the maze */
+    occlusion: [[0, "rgba(46,56,70,0)"], [1, "rgba(46,56,70,.07)"]],   /* contact shadow on the wall along the block */
     floor: [[0, "#cfd5dc"], [1, "#dde1e6"]],    /* the block's top: floor cells, the maze's top row -> bottom row */
     block: [[0, "#98a1ac"], [1, "#a4acb6"]],    /* raised wall blocks' tops (the front and side faces' greys), likewise */
-    face: [[0, "#b3bbc5"], [1, "#98a1ac"]],     /* the block's front face, the maze's bottom edge -> canvas bottom */
     minor: "rgba(66,78,94,.13)", major: "rgba(66,78,94,.3)", axis: "rgba(48,58,72,.5)",
-    seam: "rgba(48,58,72,.36)", joint: "rgba(48,58,72,.18)", tick: "rgba(38,46,58,.42)",
+    seam: "rgba(48,58,72,.36)",
     edge: "rgba(255,255,255,.9)",               /* lit edges */
     shade: "rgba(46,56,70,.3)",                 /* the occlusion colour, as the walls' soft shadow onto the floor */
     bevel: "rgba(255,255,255,.55)",             /* the wall tops' soft lit bevel on edges facing the light */
-    /* the walls' faces (rgb), at their top edge and at their foot: facing the front (the block's front face's greys),
+    /* the walls' faces (rgb), at their top edge and at their foot: facing the front (the greys of Practice Ground's
+       block front face),
        facing left, towards the light (lighter), facing right, away from it (the side faces' greys) */
     front: [[179, 187, 197], [152, 161, 172]], lit: [[195, 202, 210], [164, 172, 182]], shaded: [[164, 172, 182], [133, 142, 153]]
   };
@@ -627,11 +626,11 @@ const RENDER = (function () {
       c.lineTo(x, y + r[0]); r[0] ? c.arcTo(x, y, x + r[0], y, r[0]) : c.lineTo(x, y);
       c.closePath();
     }
-    /* the room (see MAZE): Practice Ground's back wall round and behind the maze, in a layer of its own that is rebuilt
-       only when the canvas or the layout changes, and drawn unshaken (the block shakes, the room doesn't). Its grid is
-       the maze's at FAR_NEAR the size, as it is farther away, with its axis on the maze's centre and its rows counted
-       from the seam, where the block's top (the maze's top edge) meets the wall. Below the seam the wall darkens into
-       the pit; a restrained contact shadow and the seam's line sit where the block meets the wall */
+    /* the room (see MAZE): Practice Ground's gridded wall all round the maze, in a layer of its own that is rebuilt only
+       when the canvas or the layout changes, and drawn unshaken (the block shakes, the room doesn't). The same above
+       the maze and below it: lightest at the canvas's top and bottom edges, a little darker beside the maze, with a
+       restrained contact shadow and a seam's line along the maze's top and bottom edges. Its grid is the maze's at
+       FAR_NEAR the size, as it is farther away, its axis on the maze's centre and its rows counted from the maze's top */
     function buildRoom() {
       const L = V.L, cs = V.cs, dpr = V.dpr, pw = cv.width, ph = cv.height;
       const k = pw + "|" + ph + "|" + cs + "|" + V.ox + "|" + V.oy + "|" + L.W + "|" + L.H;
@@ -639,9 +638,10 @@ const RENDER = (function () {
       const cv2 = V.room || document.createElement("canvas");
       cv2.width = pw; cv2.height = ph;
       const c = cv2.getContext("2d"), widths = lineWidths(cs * dpr / PG_CELL);
-      const seam = Math.round(V.oy * dpr), step = cs * FAR_NEAR * dpr, ax = (V.ox + L.W * cs / 2) * dpr;
+      const seam = Math.round(V.oy * dpr), base = Math.round((V.oy + L.H * cs) * dpr), step = cs * FAR_NEAR * dpr, ax = (V.ox + L.W * cs / 2) * dpr;
       c.fillStyle = vGrad(c, 0, seam, MAZE.wall); c.fillRect(0, 0, pw, seam);
-      if (seam < ph) { c.fillStyle = vGrad(c, seam, ph, MAZE.pit); c.fillRect(0, seam, pw, ph - seam); }
+      c.fillStyle = MAZE.wall[1][1]; c.fillRect(0, seam, pw, base - seam);
+      if (base < ph) { c.fillStyle = vGrad(c, ph, base, MAZE.wall); c.fillRect(0, base, pw, ph - base); }
       for (const kind of KINDS) {
         c.beginPath();
         for (let i = Math.ceil(-ax / step); ax + i * step < pw; i++) {
@@ -657,7 +657,8 @@ const RENDER = (function () {
       }
       const x0 = Math.round(V.ox * dpr), x1 = Math.round((V.ox + L.W * cs) * dpr), w = widths[MAJOR];
       c.fillStyle = vGrad(c, seam - step, seam, MAZE.occlusion); c.fillRect(x0, seam - step, x1 - x0, step);
-      c.fillStyle = MAZE.seam; c.fillRect(x0, seam - w, x1 - x0, w);
+      c.fillStyle = vGrad(c, base + step, base, MAZE.occlusion); c.fillRect(x0, base, x1 - x0, step);
+      c.fillStyle = MAZE.seam; c.fillRect(x0, seam - w, x1 - x0, w); c.fillRect(x0, base, x1 - x0, w);
       V.room = cv2; V.roomKey = k;
     }
     /* a scratch canvas at least w x h device px, cleared (for the half-resolution soft shadows) */
@@ -668,18 +669,17 @@ const RENDER = (function () {
       const tc = t.getContext("2d"); tc.setTransform(1, 0, 0, 1, 0, 0); tc.clearRect(0, 0, t.width, t.height);
       return tc;
     }
-    /* the static layer, the block (see MAZE): its front face, the maze's top (raised wall blocks and the sunken floor,
-       with the grid, the soft shadows and the bevels) and the parts of obstacles that only change with the grid. It is
-       laid on whole device pixels: its corner is the device pixel at or before the maze's, less a margin, and all in it
-       is drawn offset by the remainder (fx, fy), so cells land exactly on their rectangles and lines stay crisp at any
-       dpr. It reaches down past the canvas's bottom, so the front face still fills it while the view shakes */
+    /* the static layer, the block (see MAZE): the maze (tall wall blocks and the floor below them, with the grid, the
+       soft shadows and the bevels) and the parts of obstacles that only change with the grid. It is laid on whole
+       device pixels: its corner is the device pixel at or before the maze's, less a margin, and all in it is drawn
+       offset by the remainder (fx, fy), so cells land exactly on their rectangles and lines stay crisp at any dpr */
     function buildCache() {
       const L = V.L, vs = V.vs, cs = V.cs, W = L.W, H = L.H, dpr = V.dpr;
-      const k = cs + "|" + vs.crumb + "|" + vs.key + "|" + vs.sw + "|" + V.ox + "|" + V.oy + "|" + V.h + "|" + dpr;
+      const k = cs + "|" + vs.crumb + "|" + vs.key + "|" + vs.sw + "|" + V.ox + "|" + V.oy + "|" + dpr;
       if (V.cache && V.cacheKey === k) return;
       const M = 2, bx = Math.floor(V.ox * dpr) - M, by = Math.floor(V.oy * dpr) - M, fx = V.ox * dpr - bx, fy = V.oy * dpr - by;
       const D = cs * dpr, mw = W * D, mh = H * D;   /* a cell and the maze, device px */
-      const bottom = Math.ceil(Math.max(fy + mh + M, (V.h + cs * 0.25) * dpr - by));
+      const bottom = Math.ceil(fy + mh) + M;
       const cv2 = V.cache || document.createElement("canvas"), cw = Math.ceil(fx + mw) + M;
       /* a canvas is only resized when it has to be (resizing reallocates it); otherwise cleared, its state reset */
       if (cv2.width !== cw || cv2.height !== bottom) { cv2.width = cw; cv2.height = bottom; }
@@ -690,31 +690,13 @@ const RENDER = (function () {
       dev(); c.clearRect(0, 0, cv2.width, cv2.height);
       c.globalAlpha = 1; c.lineCap = "butt"; c.lineJoin = "miter"; c.setLineDash([]);
       const op = function (x, y) { return x >= 0 && y >= 0 && x < W && y < H && !R.solid(L, vs, y * W + x); };
-      const widths = lineWidths(D / PG_CELL), w = widths[MAJOR], unit = D / PG_CELL, R0 = cs * 0.28;
+      const widths = lineWidths(D / PG_CELL), w = widths[MAJOR], R0 = cs * 0.28;
       /* the grid's majors: a GRID-cell panel centred on the maze's centre column (with an even width, on its centre
          line), like the stage's axis, and rows counted from the block's front (bottom) edge, as the stage counts its
          top's rows */
       const anchor = W % 2 ? (W - GRID) / 2 : W / 2;
       const colKind = function (e) { return ((e - anchor) % GRID + GRID) % GRID === 0 ? MAJOR : MINOR; };
       const rowKind = function (j) { return (H - j) % GRID === 0 ? MAJOR : MINOR; };
-
-      /* the block's front face, from behind the maze's rounded bottom corners down past the canvas: a ruler of ticks
-         along its top edge (every half cell, longer every cell and every major line, longest on the axis), faint panel
-         joints every GRID cells down it, and its vertical corners lit on the side that faces the light */
-      const top = fy + mh, X0 = Math.round(fx), X1 = Math.round(fx + mw), ft = Math.round(top - R0 * dpr);
-      c.fillStyle = vGrad(c, top, bottom, MAZE.face); c.fillRect(X0, ft, X1 - X0, bottom - ft);
-      c.beginPath();
-      for (let y = top + GRID * D; y < bottom; y += GRID * D) { const jy = snap(y, widths[MINOR]); c.moveTo(X0, jy); c.lineTo(X1, jy); }
-      c.strokeStyle = MAZE.joint; c.lineWidth = widths[MINOR]; c.stroke();
-      c.beginPath();
-      for (let h2 = 0; h2 <= 2 * W; h2++) {   /* half cells from the left edge; the axis is at h2 = W */
-        const len = h2 === W ? 30 : h2 % 2 ? 6 : colKind(h2 / 2) === MAJOR ? 20 : 11;
-        const tx = snap(fx + h2 * D / 2, widths[MINOR]);
-        c.moveTo(tx, top); c.lineTo(tx, top + len * unit);
-      }
-      c.strokeStyle = MAZE.tick; c.lineWidth = widths[MINOR]; c.stroke();
-      c.fillStyle = MAZE.edge; c.fillRect(X0, ft, w, bottom - ft);
-      c.fillStyle = MAZE.seam; c.fillRect(X1 - w, ft, w, bottom - ft);
 
       /* the maze's top, in css px. outer: the slab, its outside corners rounded. floor: every open cell, its corners
          rounded where two walls meet it, and a fillet rounding each wall corner that juts into open floor (three open
@@ -1474,7 +1456,7 @@ const RENDER = (function () {
       if (!V.tick(dt, time)) return;
       const c = ctx, dpr = V.dpr;
       buildRoom(); buildCache();
-      /* the room fills the whole canvas, unshaken; then the block (its front face and the maze's top), shaken */
+      /* the room fills the whole canvas, unshaken; then the block (the maze), shaken */
       c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(V.room, 0, 0);
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
       let sx = 0, sy = 0;
