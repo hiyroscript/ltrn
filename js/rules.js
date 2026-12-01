@@ -4,24 +4,28 @@
    (tools/solve.js) and the tests (tools/test-rules.js) all call move() below, so the solver
    always plays exactly the game the player plays.
 
-   The maze is a grid of cells. A wall cell is a block; a path cell is open floor. The stickman
-   is always on a wall surface: it stands in a path cell `c` with its feet on the side `a`
-   (0 up, 1 right, 2 down, 3 left), where the neighbour of c on side a is a wall (or the edge
-   of the grid). It faces `f`, one of the two directions along that wall.
+   The maze is a grid of cells. A wall cell is a block; a path cell is open floor. At rest the stickman is always on a
+   wall surface: it stands in a path cell `c` with its feet on the side `a` (0 up, 1 right, 2 down, 3 left), where the
+   neighbour of c on side a is a wall (or the edge of the grid). It faces `f`, one of the two directions along that wall.
 
    A swipe s does one of these, decided by what is directly ahead (the cell c + s):
-     - wall ahead, path somewhere behind it      -> PHASE: through the wall (every wall cell in a
-                                                    row), landing on its far side, feet on it. No trail.
-     - wall ahead, nothing behind it             -> nothing (or, swiping away from the wall it stands
-                                                    on in a corner, a turn onto the wall in front)
-     - open ahead, along the wall it stands on   -> DASH along that wall to where the wall ends: a
-                                                    corner (a wall ahead) or an edge (the wall stops)
-     - open ahead, but its wall ends right here  -> WRAP round the edge onto the wall's next face,
-                                                    then dash along that face
-     - open ahead, away from its wall            -> in a corner, TURN onto the wall in front and dash
-                                                    along it; anywhere else nothing
-   Dashes, wraps and turns paint every path cell they touch with the trail. Entering a painted
-   cell again (by any move, a phase landing included) ends the run.
+     - wall ahead, path somewhere behind it   -> PHASE: through the wall (every wall cell in a row), landing on its far
+                                                 side, feet on it. No trail.
+     - wall ahead, nothing behind it          -> nothing
+     - open ahead                             -> DASH: slide straight on, cell by cell, until the next cell ahead is solid
+                                                 (a wall or the edge of the grid). Gaps in the wall beside it don't stop
+                                                 it, and it slides the same along the wall it stands on or away from it.
+   Where a dash stops (the feet / facing rule):
+     - it ran along its wall (s across a) and that wall is beside it at the stop -> feet stay on it, facing s (it skids
+       into the corner)
+     - otherwise it plants its feet on the wall it hit (a = s). After a run along its wall it faces away from the wall
+       it left (a quarter turn, as if about to run up the new wall: f = the old "up"); after a leap away from its wall
+       it keeps its facing (a half flip, feet first onto the far wall).
+   On the way it holds its side a (and its facing: s along the wall, unchanged on a leap); where there is no wall on
+   that side it is in the air. Each cell it enters is entered like any other (lasers, saws, goo, keys, gems, switches,
+   portals, magnets, spikes under its feet: see enter() below), and a crumbling block collapses as it lets go of it.
+   Dashes paint every path cell they touch with the trail, the starting cell included. Entering a painted cell again
+   (by any move, a phase landing included) ends the run.
    ========================================================================== */
 (function (root, factory) {
   const R = factory();
@@ -43,7 +47,7 @@
     "-": [T.LASER],                 /* laser beam: entering it kills */
     "^": [T.SPIKE],                 /* spike block: standing on any face of it kills */
     "X": [T.WARD],                  /* warded wall: can't be phased through */
-    "g": [T.GOO],                   /* goo: a dash or wrap that enters it stops there */
+    "g": [T.GOO],                   /* goo: a dash that enters it stops there */
     "%": [T.CRUMBLE],               /* crumbling block: collapses into open floor once you let go of it */
     "k": [T.KEY], "G": [T.GATE],    /* key: entering it opens every gate (gates can't be phased) */
     "~": [T.PULSE, 0], "=": [T.PULSE, 1],   /* pulse laser: on during even (~) or odd (=) moves */
@@ -216,16 +220,19 @@
     }
     die(st, "fall", ev); return false;
   }
-  /* step into cell i, feet on side a, facing f. how: dash | wrap | turn | phase | warp | pull */
-  function enter(L, st, i, a, f, how, ev) {
-    ev.push({ k: how, c: i, a: a, f: f });
+  /* step into cell i, feet on side a, facing f. how: dash | phase | warp. A dash's step also says its direction s and
+     whether it is in the air (no wall on side a) */
+  function enter(L, st, i, a, f, how, ev, s) {
+    const e = { k: how, c: i, a: a, f: f };
+    if (how === "dash") { e.s = s; if (!solid(L, st, L.nb[i * 4 + a])) e.air = 1; }
+    ev.push(e);
     if (painted(L, st, i)) { st.c = i; st.a = a; st.f = f; return die(st, "trail", ev); }
     if (L.kind[i] === T.LASER || pulseOn(L, i, st.t)) { st.c = i; st.a = a; st.f = f; return die(st, "laser", ev); }
     if (L.saws.length && sawAt(L, i, st.t)) { st.c = i; st.a = a; st.f = f; return die(st, "saw", ev); }
     if (!place(L, st, i, a, f, ev)) return END;
     if (how !== "phase" && how !== "warp") paint(L, st, i, ev);
     const k = L.kind[i];
-    if (k === T.KEY && !st.key) { st.key = 1; ev.push({ k: "key", c: i }); if (!grip(L, st, ev)) return END; }
+    if (k === T.KEY && !st.key) { st.key = 1; ev.push({ k: "key", c: i }); }   /* the end of the move checks it still holds on */
     if (k === T.GEM && !(st.gems >>> L.gemIdx[i] & 1)) { st.gems |= 1 << L.gemIdx[i]; ev.push({ k: "gem", c: i, left: L.gems.length - popcount(st.gems) }); }
     if (k === T.CHEST && chestOpen(L, st)) { st.won = true; ev.push({ k: "win", c: i }); return END; }
     if (k === T.SWITCH) { st.sw ^= 1; ev.push({ k: "switch", c: i, sw: st.sw }); if (!grip(L, st, ev)) return END; return STOP; }
@@ -238,7 +245,7 @@
         return pull(L, st, m, ev);
       }
     }
-    if (k === T.GOO && (how === "dash" || how === "wrap")) { ev.push({ k: "goo", c: i }); return STOP; }
+    if (k === T.GOO && how === "dash") { ev.push({ k: "goo", c: i }); return STOP; }
     return GO;
   }
   function popcount(v) { v = v - ((v >>> 1) & 0x55555555); v = (v & 0x33333333) + ((v >>> 2) & 0x33333333); return ((v + (v >>> 4) & 0xF0F0F0F) * 0x1010101) >>> 24; }
@@ -270,16 +277,21 @@
     if (!place(L, st, x, d, f, ev)) return END;
     return STOP;
   }
-  /* run along the wall on side p in direction s until the wall ends or a wall is ahead */
-  function run(L, st, s, p, how, ev) {
+  /* dash: slide in direction s until the next cell ahead is solid, then stop (see the feet / facing rule above) */
+  function slide(L, st, s, ev) {
+    const a0 = st.a, along = isPerp(s, a0), f = along ? s : st.f;
+    paint(L, st, st.c, ev);
     for (;;) {
       const nx = L.nb[st.c * 4 + s];
-      if (nx < 0 || solid(L, st, nx)) { ev.push({ k: "stop", why: "corner" }); return; }
-      const side = L.nb[nx * 4 + p];
-      if (side >= 0 && !solid(L, st, side)) { ev.push({ k: "stop", why: "edge" }); return; }
-      if (enter(L, st, nx, p, s, how, ev) !== GO) return;
-      how = "dash";
+      if (nx < 0 || solid(L, st, nx)) break;
+      /* dead, won, or stopped by what it entered (goo, a switch, a portal, a magnet) */
+      if (enter(L, st, nx, a0, f, "dash", ev, s) !== GO) return;
     }
+    /* the wall ahead stops it: still beside its own wall, it skids to a stop on it; else it plants its feet on the wall it hit */
+    if (along && solid(L, st, L.nb[st.c * 4 + a0])) return;
+    const nf = along ? opp(a0) : st.f;
+    ev.push({ k: "plant", c: st.c, a: s, f: nf });
+    place(L, st, st.c, s, nf, ev);
   }
   /* phase through the wall ahead in direction s: false if it can't be done (nothing changes) */
   function phase(L, st, s, ev) {
@@ -298,40 +310,14 @@
     enter(L, st, x, na, nf, "phase", ev);
     return true;
   }
-  /* away from the wall it stands on: in a corner, turn onto the wall in front (or else the one behind) and run along it */
-  function turn(L, st, s, ev) {
-    let p = -1;
-    for (const q of [st.f, opp(st.f)]) if (solid(L, st, L.nb[st.c * 4 + q])) { p = q; break; }
-    if (p < 0) return false;
-    paint(L, st, st.c, ev);
-    ev.push({ k: "turn", c: st.c, a: p, f: s });
-    if (!place(L, st, st.c, p, s, ev)) return true;
-    run(L, st, s, p, "dash", ev);
-    return true;
-  }
   /* The one move function. Returns the move's events, or null if the swipe does nothing (state untouched). */
   function move(L, st, s) {
     if (st.dead || st.won) return null;
-    const ev = [], a = st.a, ahead = L.nb[st.c * 4 + s], wallAhead = solid(L, st, ahead);
-    let did = false;
-    if (s === a) did = phase(L, st, s, ev);
-    else if (isPerp(s, a)) {
-      if (wallAhead) did = phase(L, st, s, ev);
-      else {
-        did = true;
-        paint(L, st, st.c, ev);
-        if (solid(L, st, L.nb[ahead * 4 + a])) { st.f = s; run(L, st, s, a, "dash", ev); }
-        else {
-          /* the wall ends here: round its edge onto its next face, then along that face */
-          const r = enter(L, st, L.nb[ahead * 4 + a], opp(s), a, "wrap", ev);
-          if (r === GO) run(L, st, a, opp(s), "dash", ev);
-        }
-      }
-    } else {
-      if (wallAhead) did = phase(L, st, s, ev);
-      if (!did) did = turn(L, st, s, ev);
-    }
-    if (!did) return null;
+    const ev = [];
+    if (solid(L, st, L.nb[st.c * 4 + s])) { if (!phase(L, st, s, ev)) return null; }
+    else slide(L, st, s, ev);
+    /* at rest it must hold on to a wall: a key may have opened the gate under it, goo may have stopped it in the air */
+    if (!st.dead && !st.won && !solid(L, st, L.nb[st.c * 4 + st.a])) grip(L, st, ev);
     /* the move is over: the sentries look, then the clock ticks (pulse lasers flip, saws step) */
     if (!st.dead && !st.won) {
       for (const e of L.eyes) if (sight(L, st, e).indexOf(st.c) >= 0) { ev.push({ k: "seen", eye: e }); die(st, "seen", ev); break; }
