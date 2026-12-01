@@ -260,8 +260,8 @@
   }
   function hint(on) {
     G.hintOn = !!on;
-    if (on) hintEl.innerHTML = TOUCH ? "<b>swipe</b> to dash along the wall<br><b>swipe into a wall</b> to dive through it"
-      : "<b>arrows / wasd</b> to dash along the wall<br><b>into a wall</b> to dive through it · <b>r</b> restart";
+    if (on) hintEl.innerHTML = TOUCH ? "<b>swipe</b> to dash until you hit a wall<br><b>swipe into a wall</b> to dive through it"
+      : "<b>arrows / wasd</b> to dash until you hit a wall<br><b>into a wall</b> to dive through it · <b>r</b> restart";
     hintEl.classList.toggle("off", !on);
   }
   function paintHud() {

@@ -1,6 +1,6 @@
 # Light's Translocation
 
-A wall-walking maze game. Dash along the walls, dive through them, never cross your own trail.
+A wall-walking maze game. Dash until you hit a wall, dive through walls, never cross your own trail.
 
 30 levels, 15 obstacles, no build step: it is a static page with a canvas, a stylesheet and four plain scripts.
 
@@ -21,14 +21,13 @@ On the pause card **quit**, and on the cleared card **home**, are hold buttons: 
 
 **The goal** is to reach the chest.
 
-**The stickman always stands on a wall.** Every move is one swipe, and what it does depends on what is directly ahead:
+**The stickman always stands on a wall** when it comes to rest. Every move is one swipe, and what it does depends on what is directly ahead:
 
-- **Dash**: swipe along the wall you stand on, and you run along it until it ends: at a corner (a wall ahead) or at an edge (the wall stops).
-- **Wrap**: if the wall ends right where you are, you round its edge onto its next face and keep dashing along that face.
-- **Turn**: in a corner, swipe away from the wall you stand on and you turn onto the wall in front of you and dash along it. Anywhere else, that swipe does nothing.
+- **Dash**: swipe towards open floor and you slide in a straight line, cell by cell, until the next cell ahead is a wall (or the edge of the maze). Gaps in the wall beside you don't stop you, and it works the same along the wall you stand on or away from it: swipe away from the floor and you leap up to the ceiling. Where there is no wall beside you on the way, you are in the air.
+- **Where a dash stops**: if you ran along your wall and it is still beside you at the stop, you skid to a stop on it. Otherwise you plant your feet on the wall you hit: after a run along a wall you land on the wall ahead facing up it, and after a leap away from a wall you flip over and land feet first on the far one.
 - **Phase (dive)**: swipe into a wall that has open floor somewhere behind it, and you pass through every wall cell in that row and land on its far side, feet on it. Phasing leaves no trail. If there is nothing behind the wall, the swipe does nothing.
 
-Dashes, wraps and turns paint every floor cell they touch with your trail. **Entering a cell you have already painted ends the run**, by any move, a phase landing included. A run also ends if you hit an obstacle or are left with nothing to hold on to. When a run ends, or you are stuck with no move left, the level restarts automatically and the attempt counter goes up.
+Dashes paint every floor cell they touch with your trail, the one you start from included. **Entering a cell you have already painted ends the run**, by any move, a phase landing included. A run also ends if you hit an obstacle or are left with nothing to hold on to. When a run ends, or you are stuck with no move left, the level restarts automatically and the attempt counter goes up.
 
 **Stars and par.** Each level has a par: the fewest cells any solution can fill. Stars are awarded on clearing from how many cells you filled (`starsFor` / `starBands` in `js/rules.js`). With `extra` = cells filled − par:
 
@@ -48,9 +47,9 @@ A new obstacle comes in on every odd level, with a card and a live preview the f
 | Obstacle | Level | What it does |
 |---|---|---|
 | Laser | 1 | A beam across the path. Dash into it and you're zapped, so find a wall to dive through instead. |
-| Spike block | 3 | Standing on any face of it ends the run, and a dash along a wall can carry you onto it. |
+| Spike block | 3 | Standing on any face of it ends the run, and so does a dash that runs along it. |
 | Warded wall | 5 | Runes seal this wall: you can't dive through it. You can still stand on it and dash along it. |
-| Goo | 7 | Sticky floor. A dash that runs into goo stops right there. |
+| Goo | 7 | Sticky floor. A dash that runs into goo stops right there, even with open floor ahead. |
 | Crumbling block | 9 | It holds you while you stand on it, then collapses into open floor the moment you let go. |
 | Key and gates | 11 | Gates are solid and can't be dived through. Run over the key and every gate opens. |
 | Pulse laser | 13 | Flips every move: on for one move, off for the next. A solid beam is on for your next move; a dotted one is off. |
@@ -103,9 +102,10 @@ js/rules.js      RULES: movement, trail and obstacle rules (pure, no DOM)
 js/levels.js     OBSTACLES, the 30 LEVELS, the obstacle-card DEMOS and the HOME_DEMO strip
 js/render.js     RENDER: draws a maze and the stickman on a canvas and animates a move's events
 js/game.js       screens, cards, HUD, input, saved progress and the main loop
+tools/           the solver, the tests and the level tools (Node, no dependencies)
 ```
 
-**How the pieces fit.** `rules.js` is the single source of truth for movement: `RULES.move(level, state, direction)` applies one swipe to a state and returns the list of events it caused (cells painted, phases, wraps, a death, the win). It touches no DOM, so it loads in Node as well as the browser. `levels.js` is pure data. `render.js` draws a level on a canvas and plays a move's events back as an animation; the game, the home screen's demo and each obstacle card's preview get their own view. `game.js` owns everything else: the screens, the overlay cards, the HUD, keyboard and swipe input, saved progress and the `requestAnimationFrame` loop. Every move the player makes, and every demo, goes through `RULES.move`.
+**How the pieces fit.** `rules.js` is the single source of truth for movement: `RULES.move(level, state, direction)` applies one swipe to a state and returns the list of events it caused (cells painted, each cell of a dash, a phase, a plant, a death, the win). It touches no DOM, so it loads in Node as well as the browser. `levels.js` is pure data. `render.js` draws a level on a canvas and plays a move's events back as an animation; the game, the home screen's demo and each obstacle card's preview get their own view. `game.js` owns everything else: the screens, the overlay cards, the HUD, keyboard and swipe input, saved progress and the `requestAnimationFrame` loop. Every move the player makes, and every demo, goes through `RULES.move`.
 
 **Script order matters.** The four files are plain classic scripts (no modules, no `defer`/`async`) that share the page's global scope: `rules.js` sets `RULES`, and `levels.js` and `render.js` declare the top-level constants `OBSTACLES`, `LEVELS`, `DEMOS`, `HOME_DEMO` and `RENDER`. `game.js` reads all of them as soon as it runs and looks up the page's elements immediately, so it must load last, after all of the markup. That is why the `<script>` tags sit at the end of `<body>` in the order rules → levels → render → game.
 
@@ -117,7 +117,19 @@ node -e "const R=require('./js/rules.js'); const {LEVELS}=require('./js/levels.j
 
 Each level's `sol` is one solution that fills exactly `par` cells, written as `U R D L` moves.
 
-**Missing tools.** Comments in the code refer to `tools/solve.js` (the optimal solver), `tools/test-rules.js`, `tools/gen.js`, `tools/bake.js` and `tools/demos.js`. Those files are not included in this repository.
+## Tools
+
+All of them call `RULES` directly, so they play exactly the game the player plays:
+
+```bash
+node tools/test-rules.js     # tests for the movement rules: the dash, phasing, the trail, every obstacle
+node tools/check-levels.js   # every level's sol reaches the chest filling par cells, and par and sol are what the
+                             # solver finds; every obstacle card's preview and the home demo play out as stated
+node tools/solve.js [n ...]  # the optimal solver: par and one optimal sol for each level, compared with levels.js
+node tools/gen.js [n|all]    # measures a level: choices, traps, dives, whether each obstacle matters
+```
+
+`tools/solve.js` searches the full state (position, feet, facing, the trail, collapsed blocks, the key, shards, the switch, and the move count's phase for pulse lasers and saws) for the fewest cells filled, then the fewest moves. `tools/gen.js` also has the annealing search that proposed the level maps, which were then picked and touched up by hand.
 
 ## Settings and saved data
 
