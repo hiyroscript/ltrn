@@ -80,7 +80,7 @@ const RENDER = (function () {
 
   /* ---------------- the stickman ----------------
      Ported from hiyroscript/shkr (js/render.js, "the stickman") without the scarf: the same proportions, silhouette
-     (here white, with a warm glow of light round it), stroke weights, two-bone IK (knees forward, elbows back), pose channels,
+     (here white, with a white glow of light round it), stroke weights, two-bone IK (knees forward, elbows back), pose channels,
      offset blending, springs and the curled-up ball. It is seen in profile, facing along the wall it stands on.
      View-only: it reads the view's segments, the fig and the frame time and never writes RULES state, so the game, the
      home demo and the cards' previews play the same moves every time. Units are shkr's world units (the runner is 1.7
@@ -143,9 +143,9 @@ const RENDER = (function () {
   };
   const FIG = "#FFFFFF";                  /* the runner is pure white (its body and the ball) */
   const INK = "#1d232b";                  /* the ball's quills, glint and trail, dark on the white ball */
-  /* its light: a warm glow hugging the white figure, and a faint halo behind it that slowly breathes (steady under
+  /* its light: a white glow hugging the white figure, and a faint halo behind it that slowly breathes (steady under
      reduced motion). rgb, the glow's blur (units, at full breath) and the halo's radius (units) and strength */
-  const AURA = { rgb: "255,206,92", glow: .3, halo: 1.2, haloA: .5, hz: .45, breathe: .18 };
+  const AURA = { rgb: "255,255,255", glow: .34, halo: 1.2, haloA: .6, hz: .45, breathe: .18 };
   const PHONES = "#000";                  /* its headphones */
   /* black headphones on the head (centre x, y; ux, uy: the head's up, from the neck through it), seen side on like
      the rest of the figure: the near ear cup on the side of the head, a little behind its middle, and the band from
@@ -1407,7 +1407,7 @@ const RENDER = (function () {
 
     /* ---------- the stickman, drawn ----------
        In its own frame: x along its facing (hx mirrors it, and squeezes it edge-on while it turns round), y up from the
-       wall it stands on, in units of ANIM.size cells. Drawn once, white with its light round it (a warm glow and a faint
+       wall it stands on, in units of ANIM.size cells. Drawn once, white with its light round it (a white glow and a faint
        breathing halo, see AURA), over floor and walls alike: the light keeps it clear of the light grey Practice Ground
        walls and floor (see MAZE) and of its own white trail.
        The walls are tall (see buildCache), and it stands halfway down them (STAND), not on their top edges: it is
@@ -1426,7 +1426,7 @@ const RENDER = (function () {
       if (p[ROT]) { c.translate(mx, my); c.rotate(p[ROT]); c.translate(-mx, -my); }
       c.lineCap = "round"; c.lineJoin = "round";
       if (m < 0.97) {
-        /* white silhouette with its light round it: the whole figure is drawn once glowing (a warm shadowBlur), then
+        /* white silhouette with its light round it: the whole figure is drawn once glowing (a white shadowBlur), then
            again in plain white over it, so the glow lies round the figure and never tints it where its parts
            overlap: the limbs (far arm, far leg, near leg, near arm), a thicker torso, the head; then its headphones */
         const shx = nx + (hx - nx) * 0.1, shy = ny + (hy - ny) * 0.1;
@@ -1474,7 +1474,7 @@ const RENDER = (function () {
         g.addColorStop(0, "rgba(46,56,70," + sh + ")"); g.addColorStop(1, "rgba(46,56,70,0)");
         c.fillStyle = g; c.beginPath(); c.arc(0, 0, cs * 0.3, 0, TAU); c.fill(); c.restore();
       }
-      /* its light (see AURA): the halo, a soft warm disc behind the middle of its body, breathing slowly */
+      /* its light (see AURA): the halo, a soft white disc behind the middle of its body, breathing slowly */
       const br = RM ? 1 : 1 + AURA.breathe * Math.sin(TAU * AURA.hz * V.time), D = A.D;
       const hmx = (D[HIP] + D[NECK]) / 2 * hx, hmy = (D[HIP + 1] + D[NECK + 1]) / 2, hr = AURA.halo * S * br;
       const gx = -uy * hmx * S + ux * hmy * S, gy = ux * hmx * S + uy * hmy * S;
