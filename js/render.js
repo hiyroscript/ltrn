@@ -321,17 +321,28 @@ const RENDER = (function () {
       return { x: cx(c) + DX[a] * V.cs / 2, y: cy(c) + DY[a] * V.cs / 2, th: angOf(R.opp(a)), h: hand(a, f), sc: 1, pose: "idle" };
     }
     const open = function (i) { return i >= 0 && !R.solid(V.L, V.vs, i); };
-    /* the scale about the vanishing point at depth z down the walls (0 their tops, 1 the floor), and where a point on
-       the grid (the tops) draws at the stickman's depth, STAND of the way down */
+    /* the scale about the vanishing point at depth z down the walls (0 their tops, 1 the floor) */
     const depthScale = function (z) { return 1 - z * (1 - V.deep); };
-    const atStand = function (x, y) { const m = depthScale(STAND); return [V.vpx + (x - V.vpx) * m, V.vpy + (y - V.vpy) * m]; };
-    /* a ring where the stickman meets a wall, at its depth */
-    const ringAt = function (x, y, life) { const q = atStand(x, y); V.rings.push({ x: q[0], y: q[1], r: 0, col: COL.ink, life: life, t: 0 }); };
+    /* where a point on the grid (the tops) draws at the stickman's depth, STAND of the way down the walls (times z),
+       standing on a wall whose face looks along th: moved towards the vanishing point, less any part of that move that
+       would take it into the wall. So on a face that turns towards the viewer (a ceiling, a side wall on the near
+       side) it is on the middle of the face, and on one that turns away (a wall below it) on the wall's edge, never on
+       its top. [x, y, how much the face turns towards the viewer: 0..1] */
+    const standAt = function (x, y, th, z) {
+      const k = (1 - depthScale(STAND)) * (z === undefined ? 1 : z), ux = Math.cos(th), uy = Math.sin(th);
+      let dx = (V.vpx - x) * k, dy = (V.vpy - y) * k;
+      const into = dx * ux + dy * uy, len = Math.hypot(V.vpx - x, V.vpy - y) || 1;
+      if (into < 0) { dx -= into * ux; dy -= into * uy; }
+      return [x + dx, y + dy, clamp(0.5 + 4 * ((V.vpx - x) * ux + (V.vpy - y) * uy) / len, 0, 1)];
+    };
+    /* a ring where the stickman meets a wall (in direction a from its cell), at its depth */
+    const ringAt = function (x, y, a, life) { const q = standAt(x, y, angOf(R.opp(a))); V.rings.push({ x: q[0], y: q[1], r: 0, col: COL.ink, life: life, t: 0 }); };
 
     /* ---------- the move animation ----------
        segs: { t0, d, kind, put(u, fig) } ; fx: [{ at, fn }]. put(u) places the stickman u (0..1) of the way through a
        segment: its anchor (x, y: the wall under its feet), th (the angle of "up"), h (the facing it turns to; hs: at
-       once), sc (size), clip (seen only over open floor) and k (which animation state, for the pose; see animate) */
+       once), sc (size) and k (which animation state, for the pose; see animate). It is only ever seen over open floor
+       (see V.frame), so a dive rolls in and out of the walls */
     V.play = function (pre, ev, post, onDone) {
       const L = V.L, cs = V.cs, segs = [], fx = [];
       let t = 0, cur = { c: pre.c, a: pre.a, f: pre.f };
@@ -431,7 +442,7 @@ const RENDER = (function () {
             const from = P0();
             diveH = R.isPerp(e.s, cur.a) ? hand(cur.a, e.s) : from.h;
             (function (h) { addSeg("wind", 0.16, cur, function (u, f) { f.x = from.x; f.y = from.y; f.th = from.th; f.h = h; f.k = K_WIND; }); })(diveH);
-            (function (c, a) { at(function () { ringAt(cx(c) + DX[a] * cs / 2, cy(c) + DY[a] * cs / 2, 0.35); }); })(cur.c, dive.s === cur.a ? cur.a : dive.s);
+            (function (c, a) { at(function () { ringAt(cx(c) + DX[a] * cs / 2, cy(c) + DY[a] * cs / 2, a, 0.35); }); })(cur.c, dive.s === cur.a ? cur.a : dive.s);
             break;
           }
           case "phase": {
@@ -449,8 +460,8 @@ const RENDER = (function () {
               else { const k = (q - 0.2) / 0.8; f.x = ex + (to.x - ex) * k; f.y = ey + (to.y - ey) * k; }
               f.th = lerpAng(from.th, thL, smooth(u / Dv.tuck[1]), hD);
               f.h = u < Dv.tuck[1] ? hD : to.h; f.hs = u >= Dv.tuck[1]; f.k = K_DIVE;
-            }, { clip: true });
-            (function (c, a) { at(function () { ringAt(cx(c) + DX[a] * cs / 2, cy(c) + DY[a] * cs / 2, 0.4); }); })(e.c, e.a);
+            });
+            (function (c, a) { at(function () { ringAt(cx(c) + DX[a] * cs / 2, cy(c) + DY[a] * cs / 2, a, 0.4); }); })(e.c, e.a);
             dive = null;
             break;
           }
@@ -543,8 +554,8 @@ const RENDER = (function () {
       if (!s) return;
       const u = clamp((a.t - s.t0) / s.d, 0, 1), f = V.fig;
       /* the clock's tick after the move: the stickman stands where the move left it */
-      if (s.kind === "tick") { V.sawShow = { from: s.saws[0], to: s.saws[1], u: ease(u) }; f.k = K_IDLE; f.clip = false; return; }
-      f.clip = !!s.clip; f.sc = 1; f.hs = false; f.seg = s; f.u = u;
+      if (s.kind === "tick") { V.sawShow = { from: s.saws[0], to: s.saws[1], u: ease(u) }; f.k = K_IDLE; return; }
+      f.sc = 1; f.hs = false; f.seg = s; f.u = u;
       s.put(u, f);
     }
 
@@ -576,7 +587,7 @@ const RENDER = (function () {
     function deathFx(why) {
       const f = V.fig, col = why === "laser" ? COL.laser : why === "spike" ? COL.spike : why === "saw" ? COL.saw : why === "seen" ? COL.eye : COL.ink;
       /* the body's middle, not its feet, at the stickman's depth */
-      const q = atStand(f.x + Math.cos(f.th) * V.cs * 0.3, f.y + Math.sin(f.th) * V.cs * 0.3), bx = q[0], by = q[1];
+      const q = standAt(f.x, f.y, f.th), bx = q[0] + Math.cos(f.th) * V.cs * 0.3, by = q[1] + Math.sin(f.th) * V.cs * 0.3;
       burst(bx, by, col, 22, 1.3); burst(bx, by, COL.ink, 10, 0.8, true);
       V.flash = 1; kick(0.6); f.pose = "dead";
     }
@@ -1249,7 +1260,7 @@ const RENDER = (function () {
        from it */
     function footDust(f, lx, dir, n) {
       const S0 = V.cs * ANIM.size, ux = Math.cos(f.th), uy = Math.sin(f.th), hs = A.hx < 0 ? -1 : 1, gx = -uy * hs, gy = ux * hs;
-      const q = atStand(f.x + gx * lx * S0 + ux * 0.05 * S0, f.y + gy * lx * S0 + uy * 0.05 * S0);
+      const q = standAt(f.x + gx * lx * S0 + ux * 0.05 * S0, f.y + gy * lx * S0 + uy * 0.05 * S0, f.th);
       puff(q[0], q[1], gx * dir + ux * 0.7, gy * dir + uy * 0.7, n);
     }
     function land(sq, d) { A.landT = A.ac; A.landD = d; A.sq = Math.max(A.sq, sq); footDust(V.fig, 0.2, 1, 2); footDust(V.fig, -0.2, -1, 2); }
@@ -1386,9 +1397,11 @@ const RENDER = (function () {
        In its own frame: x along its facing (hx mirrors it, and squeezes it edge-on while it turns round), y up from the
        wall it stands on, in units of ANIM.size cells. Drawn once, solid black, over floor and walls alike: the grey
        Practice Ground walls (see MAZE) need no light edge round it.
-       The walls are tall (see buildCache), and it stands halfway down them (STAND), not on their top edges: all of it
-       is drawn scaled about the walls' vanishing point to that depth, so its feet are on the middle of the wall it
-       stands on, with a soft contact shadow under them while they are on a wall (A.gnd). Where it is and how it moves
+       The walls are tall (see buildCache), and it stands halfway down them (STAND), not on their top edges: it is
+       drawn moved towards the walls' vanishing point to that depth (and scaled to it), so its feet are on the middle
+       of the face it stands on, with a soft contact shadow under them while they are on a wall (A.gnd). Where that
+       face turns away from the viewer (a wall below it) it can't be seen, so it stands on the wall's edge instead,
+       never on its top (see standAt). Where it is and how it moves
        are unchanged; only where that is drawn. Going into a portal it rises to the tops, where the portals are, as it
        shrinks into the point */
     /* shkr's drawPose without the scarf. S: css px per unit */
@@ -1421,16 +1434,17 @@ const RENDER = (function () {
       let x = f.x, y = f.y;
       const tb = A.ac - A.bumpT;
       if (tb < ANIM.bump.t) { const e = bumpEnv(tb / ANIM.bump.t) * ANIM.bump.shift * cs; x += DX[A.bd] * e; y += DY[A.bd] * e; }
-      const a = -uy * hx * S, b = ux * hx * S, cc = ux * S, d = uy * S, m = depthScale(STAND * (f.k === K_WARP ? f.sc : 1));
-      c.save(); c.translate(V.vpx, V.vpy); c.scale(m, m); c.translate(-V.vpx, -V.vpy);
-      if (A.gnd > 0.01) {
-        /* the contact shadow: a soft ellipse along the wall, under the feet */
-        c.save(); c.translate(x, y); c.rotate(f.th + Math.PI / 2); c.scale(1, 0.22);
+      const a = -uy * hx * S, b = ux * hx * S, cc = ux * S, d = uy * S, z = f.k === K_WARP ? f.sc : 1;
+      const q = standAt(x, y, f.th, z), m = depthScale(STAND * z), sh = 0.34 * A.gnd * f.sc * q[2];
+      c.save(); c.translate(q[0], q[1]); c.scale(m, m);
+      if (sh > 0.005) {
+        /* the contact shadow: a soft ellipse along the face, under the feet (only on a face that can be seen) */
+        c.save(); c.rotate(f.th + Math.PI / 2); c.scale(1, 0.22);
         const g = c.createRadialGradient(0, 0, 0, 0, 0, cs * 0.3);
-        g.addColorStop(0, "rgba(46,56,70," + (0.34 * A.gnd * f.sc) + ")"); g.addColorStop(1, "rgba(46,56,70,0)");
+        g.addColorStop(0, "rgba(46,56,70," + sh + ")"); g.addColorStop(1, "rgba(46,56,70,0)");
         c.fillStyle = g; c.beginPath(); c.arc(0, 0, cs * 0.3, 0, TAU); c.fill(); c.restore();
       }
-      c.transform(a, b, cc, d, x, y); body(c, S); c.restore();
+      c.transform(a, b, cc, d, 0, 0); body(c, S); c.restore();
     }
 
     /* ---------- one frame ---------- */
@@ -1448,16 +1462,9 @@ const RENDER = (function () {
       c.translate(sx, sy);
       c.drawImage(V.cache, V.cacheX, V.cacheY, V.cache.width / dpr, V.cache.height / dpr);
       drawDynamic(c, time);
-      /* the stickman; while diving it is only seen over open floor */
-      const f = V.fig;
-      if (f) {
-        if (f.clip) {
-          c.save(); c.beginPath();
-          const L = V.L;
-          for (let i = 0; i < L.N; i++) if (open(i)) c.rect(V.ox + (i % L.W) * V.cs, V.oy + ((i / L.W) | 0) * V.cs, V.cs, V.cs);
-          c.clip(); drawFig(c); c.restore();
-        } else drawFig(c);
-      }
+      /* the stickman, seen only over open floor: it is down among the walls (see drawFig), so their tops, nearer, hide
+         whatever of it is behind them; and so a dive rolls in and out of the walls */
+      if (V.fig) { c.save(); c.translate(V.ox, V.oy); c.clip(V.floorPath); c.translate(-V.ox, -V.oy); drawFig(c); c.restore(); }
       /* rings and particles */
       for (let i = V.rings.length - 1; i >= 0; i--) {
         const r = V.rings[i]; r.t += dt; const u = r.t / r.life;
