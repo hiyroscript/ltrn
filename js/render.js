@@ -35,11 +35,15 @@ const RENDER = (function () {
     seam: "rgba(48,58,72,.36)", joint: "rgba(48,58,72,.18)", tick: "rgba(38,46,58,.42)",
     edge: "rgba(255,255,255,.9)",               /* lit edges */
     shade: "rgba(46,56,70,.3)",                 /* the occlusion colour, as the walls' soft shadow onto the floor */
-    lip: "rgba(255,255,255,.7)",                /* the floor's lit lip along walls below or right of it */
-    lit: "rgba(255,255,255,.55)", dark: "rgba(48,58,72,.32)"   /* the wall blocks' bevels: facing the light, facing away */
+    bevel: "rgba(255,255,255,.55)",             /* the wall tops' soft lit bevel on edges facing the light */
+    /* the walls' faces (rgb), at their top edge and at their foot: facing the front (the block's front face's greys),
+       facing left, towards the light (lighter), facing right, away from it (the side faces' greys) */
+    front: [[179, 187, 197], [152, 161, 172]], lit: [[195, 202, 210], [164, 172, 182]], shaded: [[164, 172, 182], [133, 142, 153]]
   };
   const GRID = 5;          /* a major line every GRID cells */
   const FAR_NEAR = 0.5;    /* the back wall's cell over the maze's: Practice Ground's FAR / NEAR (.55 / 1.1), farther away */
+  const WALL_H = 0.56;     /* the walls' height (cells) on the maze's middle row */
+  const WALL_VP = 1.3;     /* how far the vanishing point sits below the maze's centre, in maze sizes (sets the perspective) */
   const PG_CELL = 70;      /* Practice Ground's grid cell (world units): sets line weights and tick lengths per maze cell */
   /* line kinds, drawn in this order so stronger lines sit on top; kindOf: grid index (0 on the axis) -> kind */
   const MINOR = 0, MAJOR = 1, AXIS = 2, KINDS = [MINOR, MAJOR, AXIS];
@@ -259,7 +263,7 @@ const RENDER = (function () {
     const V = {
       cv: cv, ctx: ctx, dpr: 1, w: 0, h: 0, L: null, vs: null, cs: 32, ox: 0, oy: 0, area: null,
       anim: null, fig: null, parts: [], rings: [], flash: 0, shake: 0, shakeOn: true, time: 0, dead: null, won: false,
-      paintT: {}, cache: null, cacheKey: "", cacheX: 0, cacheY: 0, room: null, roomKey: "", sawShow: null, faint: !!opt.faint,
+      paintT: {}, cache: null, cacheKey: "", cacheX: 0, cacheY: 0, soft: null, room: null, roomKey: "", sawShow: null, faint: !!opt.faint,
       maxCell: opt.maxCell || 64
     };
     /* the stickman's animation state (see ANIM): drawn pose P, target T, blend offset O and its spring velocity Vv, the
@@ -626,6 +630,14 @@ const RENDER = (function () {
       c.fillStyle = MAZE.seam; c.fillRect(x0, seam - w, x1 - x0, w);
       V.room = cv2; V.roomKey = k;
     }
+    /* a scratch canvas at least w x h device px, cleared (for the half-resolution soft shadows) */
+    function soft(w, h) {
+      const t = V.soft || (V.soft = document.createElement("canvas"));
+      w = Math.ceil(w); h = Math.ceil(h);
+      if (t.width < w || t.height < h) { t.width = Math.max(t.width, w); t.height = Math.max(t.height, h); }
+      const tc = t.getContext("2d"); tc.setTransform(1, 0, 0, 1, 0, 0); tc.clearRect(0, 0, t.width, t.height);
+      return tc;
+    }
     /* the static layer, the block (see MAZE): its front face, the maze's top (raised wall blocks and the sunken floor,
        with the grid, the soft shadows and the bevels) and the parts of obstacles that only change with the grid. It is
        laid on whole device pixels: its corner is the device pixel at or before the maze's, less a margin, and all in it
@@ -638,13 +650,15 @@ const RENDER = (function () {
       const M = 2, bx = Math.floor(V.ox * dpr) - M, by = Math.floor(V.oy * dpr) - M, fx = V.ox * dpr - bx, fy = V.oy * dpr - by;
       const D = cs * dpr, mw = W * D, mh = H * D;   /* a cell and the maze, device px */
       const bottom = Math.ceil(Math.max(fy + mh + M, (V.h + cs * 0.25) * dpr - by));
-      const cv2 = V.cache || document.createElement("canvas");
-      cv2.width = Math.ceil(fx + mw) + M; cv2.height = bottom;
+      const cv2 = V.cache || document.createElement("canvas"), cw = Math.ceil(fx + mw) + M;
+      /* a canvas is only resized when it has to be (resizing reallocates it); otherwise cleared, its state reset */
+      if (cv2.width !== cw || cv2.height !== bottom) { cv2.width = cw; cv2.height = bottom; }
       V.cacheX = bx / dpr; V.cacheY = by / dpr;
       const c = cv2.getContext("2d");
       const css = function () { c.setTransform(dpr, 0, 0, dpr, fx, fy); };   /* css px from the maze's top-left corner */
       const dev = function () { c.setTransform(1, 0, 0, 1, 0, 0); };         /* device px */
       dev(); c.clearRect(0, 0, cv2.width, cv2.height);
+      c.globalAlpha = 1; c.lineCap = "butt"; c.lineJoin = "miter"; c.setLineDash([]);
       const op = function (x, y) { return x >= 0 && y >= 0 && x < W && y < H && !R.solid(L, vs, y * W + x); };
       const widths = lineWidths(D / PG_CELL), w = widths[MAJOR], unit = D / PG_CELL, R0 = cs * 0.28;
       /* the grid's majors: a GRID-cell panel centred on the maze's centre column (with an even width, on its centre
@@ -695,41 +709,139 @@ const RENDER = (function () {
       }
       const walls = new Path2D(outer), around = new Path2D();
       walls.addPath(floor); around.rect(-2 * cs, -2 * cs, (W + 4) * cs, (H + 4) * cs); around.addPath(floor);
-      /* raised wall blocks, then the floor: both top faces, each a subtle gradient from the back (top) to the front */
+      /* the tall walls. The wall cells' tops are the grid itself (where the stickman, the trail and the obstacles are)
+         and the floor lies a wall's height below them. Seen, like the whole block, from a little above and in front,
+         anything that much lower draws pulled towards the vanishing point VP, far below the maze's centre, by the factor
+         S: the floor is the floor's shape scaled by S about VP, and each wall face that turns towards VP (the walls'
+         front faces, and the side faces of walls left or right of the centre) runs from its top's edge down to the
+         floor. All of it is seen only through the floor's own footprint (the clip), so every cell keeps its rectangle;
+         the walls are as tall as WALL_H cells on the middle row, a little taller further up, shorter further down */
+      const VPX = W * cs / 2, VPY = H * cs / 2 + WALL_VP * Math.max(W, H) * cs, S = 1 - WALL_H * cs / (VPY - H * cs / 2);
+      const TX = VPX * (1 - S), TY = VPY * (1 - S);   /* the floor's offset (css px) at scale S */
+      const BIG = cv2.width + cv2.height + 64;
+      /* depth from the one light at the top left. Each cast is the shadow of a shape (at scale s, offset tx, ty) filled
+         off the canvas, so only its shadow lands, offset and blurred, inside the clip: one shape and one blur, so where
+         two edges meet at a corner they blend rather than doubling up. A blurred one is cast at a lower resolution h
+         in a scratch canvas and drawn back up: the blur hides the scaling, and it costs h * h as much */
+      const cast = function (shape, rule, dx, dy, blur, col, s, tx, ty, h) {
+        h = blur ? h : 1;
+        const t = blur ? soft(cv2.width * h, cv2.height * h) : c, tw = Math.ceil(cv2.width * h), th = Math.ceil(cv2.height * h);
+        t.save();
+        t.shadowColor = col; t.shadowBlur = blur * h; t.shadowOffsetX = (dx + BIG) * h; t.shadowOffsetY = dy * h;
+        t.setTransform(dpr * s * h, 0, 0, dpr * s * h, (fx + dpr * tx - BIG) * h, (fy + dpr * ty) * h); t.fillStyle = "#000"; t.fill(shape, rule);
+        t.restore();
+        if (blur) { c.save(); dev(); c.drawImage(t.canvas, 0, 0, tw, th, 0, 0, tw / h, th / h); c.restore(); }
+      };
+      /* the wall tops: one gradient from the back (top) to the front */
+      css(); c.fillStyle = vGrad(c, 0, H * cs, MAZE.block); c.fill(outer);
+      c.save(); c.clip(floor);
+      /* the floor, deep down: the block-top material and its grid (on whole device pixels), and the walls' short soft
+         shadow at their feet, towards the bottom right, away from the light */
+      c.setTransform(dpr * S, 0, 0, dpr * S, fx + dpr * TX, fy + dpr * TY);
+      c.fillStyle = vGrad(c, 0, H * cs, MAZE.floor); c.fillRect(-cs, -cs, (W + 2) * cs, (H + 2) * cs);
+      dev();
+      const gx = function (x) { return fx + dpr * (TX + x * S); }, gy = function (y) { return fy + dpr * (TY + y * S); };
+      for (const kind of [MINOR, MAJOR]) {
+        c.beginPath();
+        for (let e = 1; e < W; e++) if (colKind(e) === kind) { const x = snap(gx(e * cs), widths[kind]); c.moveTo(x, gy(0)); c.lineTo(x, gy(H * cs)); }
+        for (let j = 1; j < H; j++) if (rowKind(j) === kind) { const y = snap(gy(j * cs), widths[kind]); c.moveTo(gx(0), y); c.lineTo(gx(W * cs), y); }
+        strokeKind(c, kind, widths);
+      }
+      cast(around, "evenodd", D * 0.06, D * 0.06, D * 0.16, MAZE.shade, S, TX, TY, 0.25);
+      /* the walls' faces: the floor's outline cut into short straight pieces (the rounded corners and fillets as a few
+         each), each the top edge of one face, with its normal pointing out of the wall. A face shows if VP is on the
+         floor's side of it, shaded by which way it faces (MAZE.front, .lit, .shaded) and darker at its foot */
+      const r2 = rad * 0.9, P = [];
+      const arc = function (ox, oy, r, a0, a1, sg) {
+        while (a1 - a0 > Math.PI) a1 -= TAU; while (a0 - a1 > Math.PI) a1 += TAU;
+        for (let i = 0; i < 3; i++) {
+          const t0 = a0 + (a1 - a0) * i / 3, t1 = a0 + (a1 - a0) * (i + 1) / 3, tm = (t0 + t1) / 2;
+          P.push([ox + r * Math.cos(t0), oy + r * Math.sin(t0), ox + r * Math.cos(t1), oy + r * Math.sin(t1), sg * Math.cos(tm), sg * Math.sin(tm), 0, 0]);
+        }
+      };
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        if (op(x, y)) {
+          for (let d = 0; d < 4; d++) {
+            if (op(x + DX[d], y + DY[d])) continue;
+            /* the side facing d runs from corner a to corner b; at each end, trimmed where the outline rounds a corner */
+            const da = (d + 3) % 4, db = (d + 1) % 4, ux = DX[db], uy = DY[db];
+            const ax = (x + 0.5 + (DX[d] + DX[da]) / 2) * cs, ay = (y + 0.5 + (DY[d] + DY[da]) / 2) * cs;
+            const trim = function (e) { return !op(x + DX[e], y + DY[e]) ? rad : op(x + DX[d] + DX[e], y + DY[d] + DY[e]) ? r2 : 0; };
+            const ta = trim(da), tb = trim(db);
+            P.push([ax + ux * ta, ay + uy * ta, ax + ux * (cs - tb), ay + uy * (cs - tb), -DX[d], -DY[d], ta ? 0 : 1, tb ? 0 : 1]);
+          }
+          /* the floor's rounded corners, where walls meet it on two sides */
+          for (const q of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+            if (op(x + q[0], y) || op(x, y + q[1])) continue;
+            const px = x * cs + (q[0] > 0 ? cs : 0), py = y * cs + (q[1] > 0 ? cs : 0);
+            arc(px - q[0] * rad, py - q[1] * rad, rad, q[0] > 0 ? 0 : Math.PI, q[1] > 0 ? Math.PI / 2 : -Math.PI / 2, -1);
+          }
+        } else {
+          /* the fillets rounding a wall's corner that juts into open floor */
+          for (const q of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+            if (!(op(x + q[0], y) && op(x, y + q[1]) && op(x + q[0], y + q[1]))) continue;
+            const px = x * cs + (q[0] > 0 ? cs : 0), py = y * cs + (q[1] > 0 ? cs : 0);
+            arc(px - q[0] * r2, py - q[1] * r2, r2, q[0] > 0 ? 0 : Math.PI, q[1] > 0 ? Math.PI / 2 : -Math.PI / 2, 1);
+          }
+        }
+      }
+      const shows = function (p) { return (VPX - (p[0] + p[2]) / 2) * p[4] + (VPY - (p[1] + p[3]) / 2) * p[5] > 1e-6; };
+      /* the grid on the faces: a line down a face at every cell edge, from the top's grid down to the floor's */
+      const lines = [[], []], seen = {};
+      for (const p of P) for (let k = 0; k < 2; k++) {
+        if (!p[6 + k] || !shows(p)) continue;
+        const ex = p[k * 2], ey = p[k * 2 + 1], key = ex + "," + ey + "," + p[4] + "," + p[5];
+        if (seen[key]) continue; seen[key] = 1;
+        lines[p[5] ? colKind(Math.round(ex / cs)) : rowKind(Math.round(ey / cs))].push(ex, ey);
+      }
+      /* straight pieces that continue one another (the same face, cell after cell) are joined into one face */
+      const at = {}, runs = [];
+      for (const p of P) if (p[6] && shows(p)) at[p[0] + "," + p[1] + "," + p[4] + "," + p[5]] = p;
+      for (const p of P) {
+        if (!shows(p) || p.used) continue;
+        if (p[6] && P.some(function (q) { return q !== p && q[7] && q[2] === p[0] && q[3] === p[1] && q[4] === p[4] && q[5] === p[5] && shows(q); })) continue;
+        const r = p.slice(0, 6);
+        let q = p; p.used = true;
+        while (q[7] && (q = at[q[2] + "," + q[3] + "," + p[4] + "," + p[5]]) && !q.used) { q.used = true; r[2] = q[2]; r[3] = q[3]; }
+        runs.push(r);
+      }
       css();
-      c.fillStyle = vGrad(c, 0, H * cs, MAZE.block); c.fill(outer);
-      c.fillStyle = vGrad(c, 0, H * cs, MAZE.floor); c.fill(floor);
-      /* the grid, across walls and floor alike (one material), on whole device pixels: a minor line on every cell edge,
-         so cells can be counted, a major every GRID cells */
-      c.save(); c.clip(outer); dev();
+      const e = 0.6 / dpr;   /* each face reaches a hair past its ends, so neighbouring faces leave no seam */
+      for (const p of runs) {
+        const nx = p[4], ny = p[5], len = Math.hypot(p[2] - p[0], p[3] - p[1]) || 1, ux = (p[2] - p[0]) / len * e, uy = (p[3] - p[1]) / len * e;
+        const x0 = p[0] - ux, y0 = p[1] - uy, x1 = p[2] + ux, y1 = p[3] + uy;
+        const b0x = TX + x0 * S, b0y = TY + y0 * S, b1x = TX + x1 * S, b1y = TY + y1 * S;
+        /* its tones: a mix of the front, lit (facing left) and shaded (facing right) faces' by its normal */
+        const wf = Math.max(0, ny), wl = Math.max(0, -nx), ws = Math.max(0, nx), wt = wf + wl + ws || 1;
+        const g = c.createLinearGradient((x0 + x1) / 2, (y0 + y1) / 2, (b0x + b1x) / 2, (b0y + b1y) / 2);
+        for (let k = 0; k < 2; k++) {
+          const m = [0, 1, 2].map(function (i) { return Math.round((MAZE.front[k][i] * wf + MAZE.lit[k][i] * wl + MAZE.shaded[k][i] * ws) / wt); });
+          g.addColorStop(k, "rgb(" + m.join(",") + ")");
+        }
+        c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.lineTo(b1x, b1y); c.lineTo(b0x, b0y); c.closePath();
+        c.fillStyle = g; c.fill();
+      }
+      dev();
+      for (const kind of [MINOR, MAJOR]) {
+        const a = lines[kind]; c.beginPath();
+        for (let i = 0; i < a.length; i += 2) { c.moveTo(fx + dpr * a[i], fy + dpr * a[i + 1]); c.lineTo(gx(a[i]), gy(a[i + 1])); }
+        strokeKind(c, kind, widths);
+      }
+      c.restore();
+      /* the grid on the wall tops, on whole device pixels: a minor line on every cell edge, a major every GRID cells */
+      c.save(); css(); c.clip(walls, "evenodd"); dev();
       for (const kind of [MINOR, MAJOR]) {
         c.beginPath();
         for (let e = 1; e < W; e++) if (colKind(e) === kind) { const x = snap(fx + e * D, widths[kind]); c.moveTo(x, fy); c.lineTo(x, fy + mh); }
         for (let j = 1; j < H; j++) if (rowKind(j) === kind) { const y = snap(fy + j * D, widths[kind]); c.moveTo(fx, y); c.lineTo(fx + mw, y); }
         strokeKind(c, kind, widths);
       }
-      c.restore();
-      /* depth from the one light at the top left. Each of these is the shadow of a shape filled off the canvas, so
-         only its shadow lands, offset back and blurred, inside the clip: one shape and one blur, so where two edges
-         meet at a corner they blend rather than doubling up */
-      const BIG = cv2.width + cv2.height + 64;
-      const cast = function (shape, rule, dx, dy, blur, col) {
-        c.shadowColor = col; c.shadowBlur = blur; c.shadowOffsetX = dx + BIG; c.shadowOffsetY = dy;
-        c.setTransform(dpr, 0, 0, dpr, fx - BIG, fy); c.fillStyle = "#000"; c.fill(shape, rule);
-      };
-      /* the sunken floor: the walls' short soft shadow along its top and left edges (at most ~.19 of a cell, clear of
-         the trail and what stands on the floor), and a thin lit lip where a wall rises at its bottom or right edge */
-      c.save(); css(); c.clip(floor);
-      cast(around, "evenodd", D * 0.05, D * 0.05, D * 0.14, MAZE.shade);
-      const p1 = Math.max(1, Math.round(dpr));
-      cast(around, "evenodd", -p1, -p1, 0, MAZE.lip);
-      c.restore();
-      /* the raised walls, along edges that meet floor: a lit bevel where the edge faces up or left, a darker one where
-         it faces down or right. Edges between two wall cells get none, so connected walls read as one mass */
-      c.save(); css(); c.clip(walls, "evenodd");
-      const B = D * 0.07;
-      cast(floor, "nonzero", B, B, B * 0.8, MAZE.lit);
-      cast(floor, "nonzero", -B, -B, B * 0.8, MAZE.dark);
+      /* the tops' edges round the floor: a soft lit bevel where the edge faces up or left, and the stage's crisp lit
+         edge where a top meets the face below it (down or right). Edges between two wall cells get none, so connected
+         walls read as one mass */
+      const B = D * 0.07, p1 = Math.max(1, Math.round(dpr));
+      cast(floor, "nonzero", B, B, B * 0.8, MAZE.bevel, 1, 0, 0, 0.5);
+      cast(floor, "nonzero", -p1, -p1, 0, MAZE.edge, 1, 0, 0);
       c.restore();
       /* the block's outside edges, lit, like the stage's front edge and ledges */
       c.save(); css(); c.clip(outer); c.lineWidth = 2 * w / dpr; c.strokeStyle = MAZE.edge; c.stroke(outer); c.restore();

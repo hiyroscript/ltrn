@@ -4,7 +4,7 @@ A wall-walking maze game. Dash until you hit a wall, dive through walls, never c
 
 30 levels, 15 obstacles, no build step: it is a static page with a canvas, a stylesheet and four plain scripts.
 
-The mazes use the look of Practice Ground, the training room in [hiyroscript/alva](https://github.com/hiyroscript/alva): each maze is a raised grey training block in that gridded room, drawn in 2D canvas with gradients, bevels and soft shadows (no 3D models or libraries).
+The mazes use the look of Practice Ground, the training room in [hiyroscript/alva](https://github.com/hiyroscript/alva): each maze is a raised grey training block in that gridded room, its walls tall blocks whose faces drop to the floor below the stickman's feet, drawn in 2D canvas with perspective, gradients, bevels and soft shadows (no 3D models or libraries).
 
 ## How to play
 
@@ -149,4 +149,4 @@ The UI (tokens, type, chips, bars, the play orb, the wipe, the home level card, 
 
 The stickman is shkr's runner without its scarf: the same side-on black silhouette, proportions, stroke weights, two-bone IK limbs and curled-up ball, and the same kind of view-only animation layer (pose targets, decaying blend offsets, springs). Its tunables are in `ANIM` at the top of `js/render.js`.
 
-The maze's look (the Maze Revamp) is ported from Alva's Practice Ground stage ([hiyroscript/alva](https://github.com/hiyroscript/alva), `js/stages/practice-theme.js`): its palette, square grid with minor, major and axis lines snapped to device pixels, lit edges, seams, contact shadow, ruler and panel joints. The maze's top is drawn as a raised block in that room, its front face hanging below it. Its colours are in `MAZE` in `js/render.js`.
+The maze's look (the Maze Revamp) is ported from Alva's Practice Ground stage ([hiyroscript/alva](https://github.com/hiyroscript/alva), `js/stages/practice-theme.js`): its palette, square grid with minor, major and axis lines snapped to device pixels, lit edges, seams, contact shadow, ruler and panel joints. The maze is drawn as a raised block in that room, its front face hanging below it, with tall walls: their tops are the grid the stickman walks on, and their faces run down in perspective to a floor a wall's height below (`WALL_H`, `WALL_VP`). Its colours are in `MAZE` in `js/render.js`.
