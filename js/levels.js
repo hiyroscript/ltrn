@@ -473,6 +473,26 @@ const LEVELS = [
       "#n###.#.###.#",
       "#nnnn.####n.#",
       "#############"
+    ] },
+  { n: 29, name: "Buzzsaw Row", par: 36, sol: "DRRRURRDUDUDLDLLUUUURURURURULLLLDLUUR",
+    map: [
+      "#############",
+      "#..C#n.#.#%.#",
+      "#M..#.####n.#",
+      "#n#nn.#n..n##",
+      "#.#####g#..n#",
+      "#.##.n..#nnn#",
+      "#.##.#^.#n.##",
+      "#.##..##n...#",
+      "#.###..n###.#",
+      "#.###nn###nn#",
+      "#.E#####.#..#",
+      "#S....#..#..#",
+      "###....s.##.#",
+      "#...#.#o.##.#",
+      "#..####o##..#",
+      "#..X.#.o#-..#",
+      "#############"
     ] }
 ];
 /* the scenes on the new-obstacle cards (tools/check-levels.js checks that each plays out as its card says) */
