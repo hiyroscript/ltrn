@@ -142,6 +142,7 @@ const RENDER = (function () {
     hit: { t: .06 }                       /* the hit pose held for a frame or two as the death burst goes off */
   };
   const RIM = "rgba(255,255,255,0.22)";   /* shkr's light rim on the head */
+  const FIG = "#000";                     /* shkr's runner is pure black (its body and the ball) */
   /* pose channels: joint targets (hip, neck, head, feet, hands), rotation about mid-torso, knee/elbow bend side,
      ball morph (0 runner .. 1 ball) and vertical stretch */
   const NP = 19, HIP = 0, NECK = 2, HEAD = 4, F1 = 6, F2 = 8, H1 = 10, H2 = 12, ROT = 14, KD = 15, ED = 16, BALL = 17, STR = 18;
@@ -233,7 +234,7 @@ const RENDER = (function () {
      px = css px per unit (for the 1px rim) */
   function ballShape(c, cx, cy, Rb, m, rot, ta, px) {
     if (!RM && m > .5 && ta > -2) {
-      c.strokeStyle = COL.ink; c.lineCap = "round";
+      c.strokeStyle = FIG; c.lineCap = "round";
       const bx = Math.cos(ta), by = Math.sin(ta);
       for (let i = 1; i <= 3; i++) {
         c.beginPath(); c.arc(cx - i * .11 * bx, cy - i * .11 * by, Rb * (1 - i * .06), ta + Math.PI * .6, ta + Math.PI * 1.4);
@@ -241,7 +242,7 @@ const RENDER = (function () {
       }
       c.globalAlpha = 1;
     }
-    c.beginPath(); c.arc(cx, cy, Rb, 0, TAU); c.fillStyle = COL.ink; c.fill();
+    c.beginPath(); c.arc(cx, cy, Rb, 0, TAU); c.fillStyle = FIG; c.fill();
     c.globalAlpha = m; c.lineWidth = 1 / px; c.strokeStyle = RIM; c.stroke();
     c.beginPath();
     for (let i = 0; i < 3; i++) {
@@ -1400,7 +1401,7 @@ const RENDER = (function () {
       const hx = p[HIP], hy = p[HIP + 1], nx = p[NECK], ny = p[NECK + 1], mx = (hx + nx) / 2, my = (hy + ny) / 2;
       c.save();
       if (p[ROT]) { c.translate(mx, my); c.rotate(p[ROT]); c.translate(-mx, -my); }
-      c.lineCap = "round"; c.lineJoin = "round"; c.strokeStyle = c.fillStyle = COL.ink;
+      c.lineCap = "round"; c.lineJoin = "round"; c.strokeStyle = c.fillStyle = FIG;
       if (m < 0.97) {
         /* solid black silhouette: far arm, far leg, near leg, near arm in one path, a thicker torso, the head (with
            its 1px light rim) */
