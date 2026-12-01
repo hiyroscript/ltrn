@@ -433,6 +433,46 @@ const LEVELS = [
       "#.....nn##nn#",
       "##k.#.n###.n#",
       "#############"
+    ] },
+  { n: 27, name: "Crystal Cache", par: 37, sol: "RRULLUUULURULURRRUURDDLLUULLDRR",
+    map: [
+      "#############",
+      "#..#*....#..#",
+      "#....#CX#...#",
+      "###.......#-#",
+      "#..#.##..####",
+      "##....#...*.#",
+      "#n.n##.###nn#",
+      "#...nnn#.#n.#",
+      "#.n##.n#n#n.#",
+      "##n##.nnnn#.#",
+      "##n###n####n#",
+      "#nn##.n##.###",
+      "#n###.#...###",
+      "#.#nnnnnnnn##",
+      "#n##n##nn.n##",
+      "#n##S.##....#",
+      "#############"
+    ] },
+  { n: 28, name: "Shatterlight", par: 71, sol: "ULDRDRUURDLDLLDRDLDRURDRULLLUDRRULDLLLUUR",
+    map: [
+      "#############",
+      "#.....C#.####",
+      "#..##.##.####",
+      "#.#..#..##..#",
+      "#U#.##......#",
+      "#.S##...#.*.#",
+      "#.#n#..Mn.#n#",
+      "#nnn#.nnn.nn#",
+      "##nnnn.n.##n#",
+      "###.#.##nn###",
+      "#.#.#.#n#.###",
+      "#n~.#nn.#...#",
+      "#n##.######n#",
+      "#n##nnnn###n#",
+      "#n###.#.###.#",
+      "#nnnn.####n.#",
+      "#############"
     ] }
 ];
 /* the scenes on the new-obstacle cards (tools/check-levels.js checks that each plays out as its card says) */
