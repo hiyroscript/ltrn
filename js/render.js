@@ -43,6 +43,7 @@ const RENDER = (function () {
   const GRID = 5;          /* a major line every GRID cells */
   const FAR_NEAR = 0.5;    /* the back wall's cell over the maze's: Practice Ground's FAR / NEAR (.55 / 1.1), farther away */
   const WALL_H = 0.56;     /* the walls' height (cells) on the maze's middle row */
+  const STAND = 0.5;       /* where the stickman stands down the walls' height: 0 their tops, 1 the floor (see drawFig) */
   const WALL_VP = 1.3;     /* how far the vanishing point sits below the maze's centre, in maze sizes (sets the perspective) */
   const PG_CELL = 70;      /* Practice Ground's grid cell (world units): sets line weights and tick lengths per maze cell */
   /* line kinds, drawn in this order so stronger lines sit on top; kindOf: grid index (0 on the axis) -> kind */
@@ -263,7 +264,7 @@ const RENDER = (function () {
     const V = {
       cv: cv, ctx: ctx, dpr: 1, w: 0, h: 0, L: null, vs: null, cs: 32, ox: 0, oy: 0, area: null,
       anim: null, fig: null, parts: [], rings: [], flash: 0, shake: 0, shakeOn: true, time: 0, dead: null, won: false,
-      paintT: {}, cache: null, cacheKey: "", cacheX: 0, cacheY: 0, soft: null, room: null, roomKey: "", sawShow: null, faint: !!opt.faint,
+      paintT: {}, cache: null, cacheKey: "", cacheX: 0, cacheY: 0, soft: null, room: null, vpx: 0, vpy: 0, deep: 1, floorPath: null, roomKey: "", sawShow: null, faint: !!opt.faint,
       maxCell: opt.maxCell || 64
     };
     /* the stickman's animation state (see ANIM): drawn pose P, target T, blend offset O and its spring velocity Vv, the
@@ -275,7 +276,7 @@ const RENDER = (function () {
       P: new Float64Array(NP), T: new Float64Array(NP), O: new Float64Array(NP), Vv: new Float64Array(NP), D: new Float64Array(NP),
       key: -1, rate: 13, ac: 0, snap: true, px: 0, py: 0, vx: 0, vy: 0, dist: 0, uRun: 0, spin: 0, spin0: 0, unroll: false,
       hx: 1, hFrom: 1, hTo: 1, hT0: -9, sq: 0, sqv: 0, wx: 1, wy: 1, hdx: 0, hdy: 0, hvx: 0, hvy: 0, kick: 0, popped: false,
-      brakeT: -9, landT: -9, landD: .2, braceT: -9, bumpT: -9, bx: 0, by: 0, bd: 0, winT: -9, winP: 0, deadT: -9,
+      gnd: 1, brakeT: -9, landT: -9, landD: .2, braceT: -9, bumpT: -9, bx: 0, by: 0, bd: 0, winT: -9, winP: 0, deadT: -9,
       act: 0, actT: 0, actAt: 0, actS: 1, seed: (opt.seed || ++viewN) * 2654435761 >>> 0, rs: 0
     };
     /* a small seeded random (mulberry32) for the idle actions, so a view plays the same each time it is reset */
@@ -295,6 +296,10 @@ const RENDER = (function () {
       const a = V.area || { x: 0, y: 0, w: V.w, h: V.h };
       const cs = Math.max(6, Math.min(V.maxCell, Math.floor(Math.min(a.w / V.L.W, a.h / V.L.H))));
       V.cs = cs; V.ox = Math.round(a.x + (a.w - cs * V.L.W) / 2); V.oy = Math.round(a.y + (a.h - cs * V.L.H) / 2);
+      /* the tall walls' perspective (see buildCache): the vanishing point (css px) and the floor's scale about it */
+      const W = V.L.W, H = V.L.H;
+      V.vpx = V.ox + W * cs / 2; V.vpy = V.oy + H * cs / 2 + WALL_VP * Math.max(W, H) * cs;
+      V.deep = 1 - WALL_H * cs / (V.vpy - V.oy - H * cs / 2);
       V.cacheKey = "";
       if (V.fig && !V.anim) { const p = V.fig.pose; V.fig = poseAt(V.vs.c, V.vs.a, V.vs.f); V.fig.pose = p; A.snap = true; }
     };
@@ -304,7 +309,7 @@ const RENDER = (function () {
       V.fig = poseAt(st.c, st.a, st.f); V.fig.pose = "idle";
       /* a fresh stickman: no blend, no pending reactions, the same idle actions every time */
       A.snap = true; A.key = -1; A.ac = 0; A.rs = A.seed; A.act = 0; A.actAt = 2 + rnd() * 3;
-      A.brakeT = A.landT = A.braceT = A.bumpT = A.winT = A.deadT = -9;
+      A.brakeT = A.landT = A.braceT = A.bumpT = A.winT = A.deadT = -9; A.gnd = 1;
     };
     V.busy = function () { return !!V.anim; };
 
@@ -316,6 +321,12 @@ const RENDER = (function () {
       return { x: cx(c) + DX[a] * V.cs / 2, y: cy(c) + DY[a] * V.cs / 2, th: angOf(R.opp(a)), h: hand(a, f), sc: 1, pose: "idle" };
     }
     const open = function (i) { return i >= 0 && !R.solid(V.L, V.vs, i); };
+    /* the scale about the vanishing point at depth z down the walls (0 their tops, 1 the floor), and where a point on
+       the grid (the tops) draws at the stickman's depth, STAND of the way down */
+    const depthScale = function (z) { return 1 - z * (1 - V.deep); };
+    const atStand = function (x, y) { const m = depthScale(STAND); return [V.vpx + (x - V.vpx) * m, V.vpy + (y - V.vpy) * m]; };
+    /* a ring where the stickman meets a wall, at its depth */
+    const ringAt = function (x, y, life) { const q = atStand(x, y); V.rings.push({ x: q[0], y: q[1], r: 0, col: COL.ink, life: life, t: 0 }); };
 
     /* ---------- the move animation ----------
        segs: { t0, d, kind, put(u, fig) } ; fx: [{ at, fn }]. put(u) places the stickman u (0..1) of the way through a
@@ -420,7 +431,7 @@ const RENDER = (function () {
             const from = P0();
             diveH = R.isPerp(e.s, cur.a) ? hand(cur.a, e.s) : from.h;
             (function (h) { addSeg("wind", 0.16, cur, function (u, f) { f.x = from.x; f.y = from.y; f.th = from.th; f.h = h; f.k = K_WIND; }); })(diveH);
-            (function (c, a) { at(function () { V.rings.push({ x: cx(c) + DX[a] * cs / 2, y: cy(c) + DY[a] * cs / 2, r: 0, col: COL.ink, life: 0.35, t: 0 }); }); })(cur.c, dive.s === cur.a ? cur.a : dive.s);
+            (function (c, a) { at(function () { ringAt(cx(c) + DX[a] * cs / 2, cy(c) + DY[a] * cs / 2, 0.35); }); })(cur.c, dive.s === cur.a ? cur.a : dive.s);
             break;
           }
           case "phase": {
@@ -439,7 +450,7 @@ const RENDER = (function () {
               f.th = lerpAng(from.th, thL, smooth(u / Dv.tuck[1]), hD);
               f.h = u < Dv.tuck[1] ? hD : to.h; f.hs = u >= Dv.tuck[1]; f.k = K_DIVE;
             }, { clip: true });
-            (function (c, a) { at(function () { V.rings.push({ x: cx(c) + DX[a] * cs / 2, y: cy(c) + DY[a] * cs / 2, r: 0, col: COL.ink, life: 0.4, t: 0 }); }); })(e.c, e.a);
+            (function (c, a) { at(function () { ringAt(cx(c) + DX[a] * cs / 2, cy(c) + DY[a] * cs / 2, 0.4); }); })(e.c, e.a);
             dive = null;
             break;
           }
@@ -564,7 +575,8 @@ const RENDER = (function () {
     function kick(k) { if (V.shakeOn) V.shake = Math.max(V.shake, k); }
     function deathFx(why) {
       const f = V.fig, col = why === "laser" ? COL.laser : why === "spike" ? COL.spike : why === "saw" ? COL.saw : why === "seen" ? COL.eye : COL.ink;
-      const bx = f.x + Math.cos(f.th) * V.cs * 0.3, by = f.y + Math.sin(f.th) * V.cs * 0.3;   /* the body's middle, not its feet */
+      /* the body's middle, not its feet, at the stickman's depth */
+      const q = atStand(f.x + Math.cos(f.th) * V.cs * 0.3, f.y + Math.sin(f.th) * V.cs * 0.3), bx = q[0], by = q[1];
       burst(bx, by, col, 22, 1.3); burst(bx, by, COL.ink, 10, 0.8, true);
       V.flash = 1; kick(0.6); f.pose = "dead";
     }
@@ -707,6 +719,7 @@ const RENDER = (function () {
           }
         }
       }
+      V.floorPath = floor;
       const walls = new Path2D(outer), around = new Path2D();
       walls.addPath(floor); around.rect(-2 * cs, -2 * cs, (W + 4) * cs, (H + 4) * cs); around.addPath(floor);
       /* the tall walls. The wall cells' tops are the grid itself (where the stickman, the trail and the obstacles are)
@@ -716,7 +729,7 @@ const RENDER = (function () {
          front faces, and the side faces of walls left or right of the centre) runs from its top's edge down to the
          floor. All of it is seen only through the floor's own footprint (the clip), so every cell keeps its rectangle;
          the walls are as tall as WALL_H cells on the middle row, a little taller further up, shorter further down */
-      const VPX = W * cs / 2, VPY = H * cs / 2 + WALL_VP * Math.max(W, H) * cs, S = 1 - WALL_H * cs / (VPY - H * cs / 2);
+      const VPX = V.vpx - V.ox, VPY = V.vpy - V.oy, S = V.deep;
       const TX = VPX * (1 - S), TY = VPY * (1 - S);   /* the floor's offset (css px) at scale S */
       const BIG = cv2.width + cv2.height + 64;
       /* depth from the one light at the top left. Each cast is the shadow of a shape (at scale s, offset tx, ty) filled
@@ -967,7 +980,12 @@ const RENDER = (function () {
     }
     function drawDynamic(c, t) {
       const L = V.L, vs = V.vs, cs = V.cs, ox = V.ox, oy = V.oy, m = cs / 2;
-      /* the trail: every painted cell (and the joins between neighbours) in one path, filled once */
+      /* the trail: every painted cell (and the joins between neighbours) in one path, filled once. It lies where the
+         stickman runs, at its depth halfway down the walls (STAND, see drawFig), so it is seen through the floor's
+         footprint only, never over a wall's top */
+      c.save();
+      if (V.floorPath) { c.translate(ox, oy); c.clip(V.floorPath); c.translate(-ox, -oy); }
+      const ms = depthScale(STAND); c.translate(V.vpx, V.vpy); c.scale(ms, ms); c.translate(-V.vpx, -V.vpy);
       c.fillStyle = COL.trail;
       c.shadowColor = "rgba(10,10,16,.16)"; c.shadowBlur = cs * 0.12;
       const inset = cs * 0.1;
@@ -990,7 +1008,7 @@ const RENDER = (function () {
         }
       }
       if (anyTrail) c.fill("nonzero");
-      c.shadowBlur = 0; c.shadowColor = "transparent";
+      c.restore();
       /* sentry sight */
       if (L.eyes.length) {
         c.fillStyle = "rgba(31,168,255,.16)";
@@ -1227,10 +1245,12 @@ const RENDER = (function () {
       if (!RM && tw > last) { const b = Math.sin(TAU * ANIM.idle.breath * A.ac); p[NECK + 1] += 0.02 * b; p[HEAD + 1] += 0.025 * b; }
       for (let i = 1; i < ROT; i += 2) p[i] += lift;
     }
-    /* screen position of local point (lx, ly) on the wall under the stickman, and a little dust thrown from it */
+    /* screen position of local point (lx, ly) on the wall under the stickman (at its depth), and a little dust thrown
+       from it */
     function footDust(f, lx, dir, n) {
       const S0 = V.cs * ANIM.size, ux = Math.cos(f.th), uy = Math.sin(f.th), hs = A.hx < 0 ? -1 : 1, gx = -uy * hs, gy = ux * hs;
-      puff(f.x + gx * lx * S0 + ux * 0.05 * S0, f.y + gy * lx * S0 + uy * 0.05 * S0, gx * dir + ux * 0.7, gy * dir + uy * 0.7, n);
+      const q = atStand(f.x + gx * lx * S0 + ux * 0.05 * S0, f.y + gy * lx * S0 + uy * 0.05 * S0);
+      puff(q[0], q[1], gx * dir + ux * 0.7, gy * dir + uy * 0.7, n);
     }
     function land(sq, d) { A.landT = A.ac; A.landD = d; A.sq = Math.max(A.sq, sq); footDust(V.fig, 0.2, 1, 2); footDust(V.fig, -0.2, -1, 2); }
 
@@ -1335,6 +1355,9 @@ const RENDER = (function () {
       }
       for (let i = 0; i < NP; i++) P[i] = T[i] + O[i];
       A.key = k;
+      /* the contact shadow (see drawFig) fades in while its feet are on a wall, out in the air, in a dive, a warp, dead */
+      const onWall = k === K_IDLE || k === K_RUN || k === K_WIND || k === K_HOLD || k === K_WIN || k === K_PLANT && f.u > 0.6;
+      A.gnd += ((onWall ? 1 : 0) - A.gnd) * (1 - Math.exp(-dt * 16));
       /* head lag: the head trails the body's changes of speed (a dash's start and stop, landings) */
       if (!RM && !A.snap) {
         const Hd = An.head, w = TAU * Hd.hz, n = Math.ceil(w * dt / 0.3), h = dt / n;
@@ -1362,7 +1385,12 @@ const RENDER = (function () {
     /* ---------- the stickman, drawn ----------
        In its own frame: x along its facing (hx mirrors it, and squeezes it edge-on while it turns round), y up from the
        wall it stands on, in units of ANIM.size cells. Drawn once, solid black, over floor and walls alike: the grey
-       Practice Ground walls (see MAZE) need no light edge round it */
+       Practice Ground walls (see MAZE) need no light edge round it.
+       The walls are tall (see buildCache), and it stands halfway down them (STAND), not on their top edges: all of it
+       is drawn scaled about the walls' vanishing point to that depth, so its feet are on the middle of the wall it
+       stands on, with a soft contact shadow under them while they are on a wall (A.gnd). Where it is and how it moves
+       are unchanged; only where that is drawn. Going into a portal it rises to the tops, where the portals are, as it
+       shrinks into the point */
     /* shkr's drawPose without the scarf. S: css px per unit */
     function body(c, S) {
       const p = A.D, st = p[STR], m = p[BALL];
@@ -1393,8 +1421,16 @@ const RENDER = (function () {
       let x = f.x, y = f.y;
       const tb = A.ac - A.bumpT;
       if (tb < ANIM.bump.t) { const e = bumpEnv(tb / ANIM.bump.t) * ANIM.bump.shift * cs; x += DX[A.bd] * e; y += DY[A.bd] * e; }
-      const a = -uy * hx * S, b = ux * hx * S, cc = ux * S, d = uy * S;
-      c.save(); c.transform(a, b, cc, d, x, y); body(c, S); c.restore();
+      const a = -uy * hx * S, b = ux * hx * S, cc = ux * S, d = uy * S, m = depthScale(STAND * (f.k === K_WARP ? f.sc : 1));
+      c.save(); c.translate(V.vpx, V.vpy); c.scale(m, m); c.translate(-V.vpx, -V.vpy);
+      if (A.gnd > 0.01) {
+        /* the contact shadow: a soft ellipse along the wall, under the feet */
+        c.save(); c.translate(x, y); c.rotate(f.th + Math.PI / 2); c.scale(1, 0.22);
+        const g = c.createRadialGradient(0, 0, 0, 0, 0, cs * 0.3);
+        g.addColorStop(0, "rgba(46,56,70," + (0.34 * A.gnd * f.sc) + ")"); g.addColorStop(1, "rgba(46,56,70,0)");
+        c.fillStyle = g; c.beginPath(); c.arc(0, 0, cs * 0.3, 0, TAU); c.fill(); c.restore();
+      }
+      c.transform(a, b, cc, d, x, y); body(c, S); c.restore();
     }
 
     /* ---------- one frame ---------- */
