@@ -16,11 +16,12 @@
    relevance(def) takes away each obstacle in turn (a beam, a block, a pair of portals...) and re-solves: an obstacle
    matters when that changes par or whether the level can be solved at all.
 
-   search(spec) anneals maps for a level spec ({ W, H, start: a map to begin from, obstacles, targets }) and keeps the
-   best few. The score wants the targets (moves, par, dives), choices and traps, a quick way that isn't the cheap one,
-   and every obstacle mattering; and for looks: no unused floor, no scraps of floor, few wall/floor checkerboards, a
-   start on the floor, close to the map it began from. It proposed the candidate maps for js/levels.js, which were then
-   picked and touched up by hand and re-checked by tools/check-levels.js.
+   search(spec) anneals maps for a level spec ({ W, H, start: a map to begin from, obstacles, targets, targetD }) and
+   keeps the best few. The score wants the targets (moves, par, dives), choices and traps, a quick way that isn't the
+   cheap one, and every obstacle mattering; with targetD, a difficulty score (tools/difficulty.js) as close to it as
+   can be; and for looks: no unused floor, no scraps of floor, few wall/floor checkerboards, a start on the floor, close
+   to the map it began from. It proposed the candidate maps for js/levels.js, which were then picked and touched up by
+   hand and re-checked by tools/check-levels.js and tools/difficulty.js.
 
    node tools/gen.js 7              measure level 7 of js/levels.js
    node tools/gen.js all            measure every level
@@ -67,7 +68,7 @@ function analyze(def, opt) {
   }
   out.fastMoves = fast; out.fastUsed = fastUsed;
   /* along sol: choices and traps, dives and dashes */
-  const ids = new Map(); for (let i = 0; i < n; i++) ids.set(R.key(L, nodes[i].st), i);
+  const ids = g.ids;
   let st = R.newState(L), choices = 0, traps = 0, phases = 0, slides = 0, air = 0, plants = 0, firstTrap = 0;
   const uses = {}, use = function (k) { uses[k] = (uses[k] || 0) + 1; };
   for (let m = 0; m < r.sol.length; m++) {
@@ -95,24 +96,24 @@ function analyze(def, opt) {
     }
   }
   Object.assign(out, { choices: choices, traps: traps, firstTrap: firstTrap, phases: phases, slides: slides, air: air, plants: plants, uses: uses });
-  /* floor cells never stood in or painted */
-  const seen = new Uint8Array(L.N);
+  /* floor cells never stood in or painted (every trail of every state, and of the winning swipes, or-ed together) */
+  const seen = new Uint8Array(L.N), any = new Uint32Array(L.words);
+  const mark = function (s) { seen[s.c] = 1; for (let w = 0; w < any.length; w++) any[w] |= s.trail[w]; };
   for (let i = 0; i < n; i++) {
-    const s = nodes[i].st; seen[s.c] = 1;
-    for (const c of L.cells) if (R.painted(L, s, c)) seen[c] = 1;
+    mark(nodes[i].st);
+    for (let d = 0; d < 4; d++) {
+      if (nodes[i].out[d] !== -3) continue;
+      const s1 = R.clone(nodes[i].st); R.move(L, s1, d); mark(s1);
+    }
   }
-  /* and the cells the winning swipes paint */
-  for (let i = 0; i < n; i++) for (let d = 0; d < 4; d++) {
-    if (nodes[i].out[d] !== -3) continue;
-    const s1 = R.clone(nodes[i].st); R.move(L, s1, d); seen[s1.c] = 1;
-    for (const c of L.cells) if (R.painted(L, s1, c)) seen[c] = 1;
-  }
+  for (const c of L.cells) { const b = L.bit[c]; if (any[b >> 5] >>> (b & 31) & 1) seen[c] = 1; }
   let unused = 0;
   const s0 = R.newState(L);
   for (let i = 0; i < L.N; i++) if (!R.solid(L, s0, i) && !seen[i] && L.kind[i] !== T.LASER && L.kind[i] !== T.PULSE && L.kind[i] !== T.TRACK) unused++;
   out.unused = unused;
   const np = solve(L, { noPhase: true, maxStates: opt.maxStates || 4e5 });
   out.needPhase = np.par === null || np.par > r.par;
+  if (np.gaveUp) out.gaveUp = true;   /* can't tell whether it needs a dive */
   return out;
 }
 
@@ -202,13 +203,15 @@ function withCells(def, cells, ch) {
   for (const c of cells) rows[c[1]][c[0]] = ch;
   return Object.assign({}, def, { map: rows.map(function (r) { return r.join(""); }) });
 }
-function relevance(def, base) {
-  base = base || solve(def);
+/* opt.maxStates: the solver's limit for each try (a try that gives up says so: gaveUp, and then its par says nothing) */
+function relevance(def, base, opt) {
+  opt = opt || {};
+  base = base || solve(def, { maxStates: opt.maxStates });
   return units(def).map(function (u) {
     const tried = PLAIN[u.ch].map(function (ch) {
       let r;
-      try { r = solve(withCells(def, u.cells, ch), { maxStates: 4e5 }); } catch (e) { return { ch: ch, par: "error" }; }
-      return { ch: ch, par: r.par };
+      try { r = solve(withCells(def, u.cells, ch), { maxStates: opt.maxStates || 4e5 }); } catch (e) { return { ch: ch, par: "error" }; }
+      return r.gaveUp ? { ch: ch, par: null, gaveUp: true } : { ch: ch, par: r.par };
     });
     return { ch: u.ch, cells: u.cells, tried: tried, matters: tried.some(function (t) { return t.par !== base.par; }) };
   });
@@ -286,6 +289,14 @@ function score(def, spec) {
     s -= 1.5 * Math.max(0, d - (spec.budget || 8));
     a.changed = d;
   }
+  /* the first swipe isn't forced: at least spec.minFirst swipes from the start do something and don't end the run */
+  if (spec.minFirst) {
+    const L = R.compile(def), s0 = R.newState(L);
+    let k = 0;
+    for (let d = 0; d < 4; d++) { const s1 = R.clone(s0), ev = R.move(L, s1, d); if (ev && !s1.dead) k++; }
+    a.first = k;
+    s -= 100 * Math.max(0, spec.minFirst - k);
+  }
   /* a level starts with the stickman on its feet, on the floor */
   for (let y = 0; y < def.map.length; y++) { const x = def.map[y].indexOf("S"); if (x >= 0 && "#XUDLRM%".indexOf((def.map[y + 1] || "")[x]) < 0) s -= 120; }
   const comps = floorParts(def.map);
@@ -295,10 +306,16 @@ function score(def, spec) {
   a.noise = noise(def.map);
   s -= (spec.noise || 4) * a.noise;
   /* every obstacle must matter */
-  if (s > -200) {
-    const rel = relevance(def, { par: a.par });
+  if (s > -200 || spec.targetD) {
+    const rel = relevance(def, { par: a.par }, { maxStates: spec.maxStates || 6e4 });
     a.idle = rel.filter(function (u) { return !u.matters; }).length;
     s -= (spec.idle || 150) * a.idle;
+    /* the difficulty score (tools/difficulty.js): as close to the level's target as can be */
+    if (spec.targetD) {
+      const f = require("./difficulty.js").formula(a, rel);
+      a.D = f.D; a.dparts = f.parts;
+      s -= (spec.wD || 3000) * Math.abs(f.D / spec.targetD - 1);
+    }
   }
   return { s: s, a: a };
 }
@@ -373,11 +390,12 @@ function mutate(rows, spec, rnd) {
   const W = rows[0].length, H = rows.length, r = rnd();
   const nr = rows.map(function (x) { return x.slice(); });
   if (r < 0.55) {
-    /* flip a cell between wall and floor */
+    /* flip a cell between wall and floor. spec.zones (rows like the map's) can say which floor a wall becomes there:
+       "n" for null field (a maze of it), "." for plain floor (the default); both kinds of floor can become wall */
     for (let t = 0; t < 20; t++) {
       const x = 1 + ((rnd() * (W - 2)) | 0), y = 1 + ((rnd() * (H - 2)) | 0), ch = nr[y][x];
-      if (ch === "#") { nr[y][x] = "."; return nr; }
-      if (ch === ".") { nr[y][x] = "#"; return nr; }
+      if (ch === "#") { nr[y][x] = spec.zones && spec.zones[y][x] === "n" ? "n" : "."; return nr; }
+      if (ch === "." || (ch === "n" && spec.zones)) { nr[y][x] = "#"; return nr; }
     }
     return nr;
   }
@@ -424,6 +442,7 @@ function search(spec, opt) {
         }
       }
       temp = Math.max(1, temp * 0.999);
+      if (opt.log && (i + 1) % (opt.logEvery || 100) === 0) opt.log(run, i + 1, cur, best[0]);
     }
   }
   /* keep distinct-looking ones */

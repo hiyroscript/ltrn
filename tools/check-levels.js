@@ -3,6 +3,7 @@
    Checks js/levels.js against RULES:
      - every level compiles, is numbered in order, and brings in its obstacle on its card's level (OBSTACLES[].lv);
      - its sol reaches the chest through RULES.move, every swipe doing something, filling exactly par cells;
+     - from level 3 on, the first swipe isn't forced: at least two swipes from the start do something and live;
      - par and sol are what the optimal solver (tools/solve.js) finds;
      - every DEMOS scene (the new-obstacle cards' previews) plays out as its card says, in 1 to 3 swipes;
      - the HOME_DEMO loop runs cleanly: every swipe does something, nothing dies, and the last swipe opens the chest.
@@ -93,8 +94,15 @@ LEVELS.forEach(function (def, i) {
   if (tr.some(function (s) { return !s.ev; })) fail(what, "a swipe of sol " + def.sol + " does nothing");
   else if (!st.won) fail(what, "sol " + def.sol + " doesn't reach the chest" + (st.dead ? " (" + st.dead + ")" : ""));
   else if (st.used !== def.par) fail(what, "sol fills " + st.used + " cells, par is " + def.par);
+  if (def.n >= 3) {
+    const s0 = R.newState(L);
+    let live = 0;
+    for (let d = 0; d < 4; d++) { const s1 = R.clone(s0), ev = R.move(L, s1, d); if (ev && !s1.dead) live++; }
+    if (live < 2) fail(what, "only " + live + " first swipe(s) do something and live (2 or more from level 3 on)");
+  }
   const r = solve(def);
-  if (r.par === null) fail(what, "the solver finds no solution");
+  if (r.gaveUp) fail(what, "the solver gave up");
+  else if (r.par === null) fail(what, "the solver finds no solution");
   else if (r.par !== def.par || r.sol !== def.sol) fail(what, "the solver says par " + r.par + " sol " + r.sol + ", levels.js par " + def.par + " sol " + def.sol);
 });
 
