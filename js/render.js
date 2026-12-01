@@ -23,7 +23,8 @@ const RENDER = (function () {
      little above and in front and lit from the top left: wall cells are tall blocks of the material, floor cells lie a
      wall's height below their tops. Canvas 2D only, no 3D: depth comes from perspective, gradients, bevels and soft
      shadows drawn inside each cell's own rectangle, and from the room drawn outside the maze. Cells never move.
-     COL above stays as it was for everything drawn on top (obstacles, chests, the trail, the stickman). */
+     COL above stays as it was for everything drawn on top (obstacles, the trail, the stickman); the chest has its own
+     look (CHEST, below). */
   const MAZE = {
     wall: [[0, "#f4f6f8"], [1, "#e2e6eb"]],     /* the room's wall, from the canvas's edge (top or bottom) -> the maze */
     occlusion: [[0, "rgba(46,56,70,0)"], [1, "rgba(46,56,70,.07)"]],   /* contact shadow on the wall along the block */
@@ -39,6 +40,39 @@ const RENDER = (function () {
        facing left, towards the light (lighter), facing right, away from it (the side faces' greys) */
     front: [[179, 187, 197], [152, 161, 172]], lit: [[195, 202, 210], [164, 172, 182]], shaded: [[164, 172, 182], [133, 142, 153]]
   };
+  /* ---------------- the chest's look ----------------
+     The level's goal, drawn in the walls' world: a box of warm wood bound in gold, standing on the floor of its cell
+     and seen, like the walls, from a little above and in front, lit from the same top left (see drawChest). Faces as in
+     MAZE: rgb at their top edge and at their foot, facing the front, facing left (towards the light, lighter) and facing
+     right (away from it, darker). The gold keys off COL.chest */
+  const CHEST = {
+    lid: [[0, "#DFAB68"], [.55, "#C48A48"], [1, "#9C6832"]],     /* the lid's top, from its lit top left corner down */
+    panel: [[0, "#E8BA7C"], [1, "#B37A3E"]],                     /* the lid's raised middle panel, likewise */
+    under: [[0, "#7C4C24"], [1, "#4C2C12"]],                     /* the lid's underside, seen once it swings open */
+    wood: { front: [[178, 118, 60], [136, 86, 42]], lit: [[198, 138, 76], [156, 102, 52]], shaded: [[150, 96, 46], [112, 70, 32]] },
+    gold: [[0, "#FFE694"], [.5, COL.chest], [1, "#C98F00"]],      /* bands, corner caps and the lock plate on the lid */
+    goldFace: { front: [[242, 182, 12], [200, 144, 0]], lit: [[255, 206, 54], [218, 162, 0]], shaded: [[214, 152, 0], [170, 118, 0]] },
+    /* the lid's dome: a soft highlight band near the lit corner, falling off to a shade at the far one */
+    dome: [[0, "rgba(255,248,232,0)"], [.2, "rgba(255,248,232,.3)"], [.42, "rgba(255,248,232,0)"], [.75, "rgba(60,30,8,0)"], [1, "rgba(60,30,8,.24)"]],
+    panelEdge: "rgba(255,238,210,.5)",                           /* the raised panel's lit edge */
+    seam: "rgba(72,38,12,.45)", plank: "rgba(92,52,20,.3)",       /* edges away from the light; the planks' seams */
+    rim: "rgba(60,32,10,.2)",                                    /* a faint rim round the body, against the pale floor */
+    goldEdge: "rgba(255,251,226,.9)", goldSeam: "rgba(122,82,0,.55)",
+    contact: "rgba(46,56,70,.32)",                               /* the tight shadow right at its foot (MAZE.shade casts the soft one) */
+    inside: [[0, "#6E4422"], [1, "#2A160A"]],                    /* inside the box: its back wall, rim -> bottom */
+    coins: [[0, "#FFF0B0"], [.45, COL.chest], [1, "#B07A00"]],   /* the gold inside: each coin, lit top left */
+    pile: [[0, "#8A5A00"], [.5, "#C98F00"], [1, "#6A4200"]],     /* and the heap under them */
+    keyhole: "rgba(46,24,8,.72)",
+    glow: "255,196,0", light: "255,236,170",                     /* rgb: the warm glow round a ready chest, the light inside it */
+    badge: "#FFFFFF", badgeShade: "rgba(30,38,50,.28)"           /* the gem count's pill */
+  };
+  /* its shape, in cells: the body's width and depth (front to back), how far the lid overhangs it, the corners' radius,
+     the bands' centres across the lid and their width; its depths down the walls (0 their tops, 1 the floor): the lid's
+     top and the rim where the lid meets the body, so it stands about half a wall tall, below the walls round it; and the
+     lid's swing when the level is won (rad, s) */
+  const CHEST_BOX = { w: .62, d: .47, lip: .028, r: .07, bands: [.25, .75], band: .12, top: .47, rim: .6, open: 1.92, openT: .38 };
+  /* where the coins lie on the heap (shares across and back to front), drawn in this order */
+  const CHEST_COINS = [[.16, .3], [.4, .22], [.64, .3], [.86, .26], [.28, .5], [.52, .46], [.76, .54], [.12, .72], [.4, .74], [.64, .76], [.88, .78]];
   const GRID = 5;          /* a major line every GRID cells */
   const FAR_NEAR = 0.5;    /* the back wall's cell over the maze's: Practice Ground's FAR / NEAR (.55 / 1.1), farther away */
   const WALL_H = 0.56;     /* the walls' height (cells) on the maze's middle row */
@@ -60,6 +94,13 @@ const RENDER = (function () {
   };
   const vGrad = function (c, y0, y1, stops) {
     const g = c.createLinearGradient(0, y0, 0, Math.max(y0 + 1, y1));
+    for (const s of stops) g.addColorStop(s[0], s[1]);
+    return g;
+  };
+  /* a linear gradient from (x0, y0) to (x1, y1) */
+  const lGrad = function (c, x0, y0, x1, y1, stops) {
+    if (Math.abs(x1 - x0) + Math.abs(y1 - y0) < 0.01) y1 = y0 + 0.01;   /* a zero-length one would paint nothing */
+    const g = c.createLinearGradient(x0, y0, x1, y1);
     for (const s of stops) g.addColorStop(s[0], s[1]);
     return g;
   };
@@ -328,7 +369,7 @@ const RENDER = (function () {
     const V = {
       cv: cv, ctx: ctx, dpr: 1, w: 0, h: 0, L: null, vs: null, cs: 32, ox: 0, oy: 0, area: null,
       anim: null, fig: null, parts: [], rings: [], notes: [], noteT: 0.4, flash: 0, shake: 0, shakeOn: true, time: 0, dead: null, won: false,
-      paintT: {}, cache: null, cacheKey: "", cacheX: 0, cacheY: 0, soft: null, room: null, vpx: 0, vpy: 0, deep: 1, floorPath: null, roomKey: "", sawShow: null, faint: !!opt.faint,
+      paintT: {}, chestOpenT: -9, chestC: {}, cache: null, cacheKey: "", cacheX: 0, cacheY: 0, soft: null, room: null, vpx: 0, vpy: 0, deep: 1, floorPath: null, roomKey: "", sawShow: null, faint: !!opt.faint,
       maxCell: opt.maxCell || 64
     };
     /* the stickman's animation state (see ANIM): drawn pose P, target T, blend offset O and its spring velocity Vv, the
@@ -367,7 +408,7 @@ const RENDER = (function () {
     };
     V.setLevel = function (L, st) {
       V.L = L; V.vs = R.clone(st); V.anim = null; V.parts = []; V.rings = []; V.dead = null; V.won = false; V.flash = 0;
-      V.notes = []; V.noteT = 0.4; A.ear = null;
+      V.notes = []; V.noteT = 0.4; A.ear = null; V.chestOpenT = -9; V.chestC = {};
       V.paintT = {}; V.cacheKey = ""; V.sawShow = null; V.layout();
       V.fig = poseAt(st.c, st.a, st.f); V.fig.pose = "idle";
       /* a fresh stickman: no blend, no pending reactions, the same idle actions every time */
@@ -641,8 +682,11 @@ const RENDER = (function () {
       V.flash = 1; kick(0.6); f.pose = "dead";
     }
     function winFx(c) {
-      burst(cx(c), cy(c), COL.chest, 30, 1.6); burst(cx(c), cy(c), "#FFFFFF", 18, 1.2);
-      V.rings.push({ x: cx(c), y: cy(c), r: 0, col: COL.chest, life: 0.8, t: 0 });
+      /* the lid starts to swing open (see drawChest), and the burst comes out of the middle of its top, at its depth */
+      const G = chestGeo(c), p = lidPt(G, 0, G.x, G.ld / 2, G.tH);
+      V.chestOpenT = V.time;
+      burst(p[0], p[1], COL.chest, 30, 1.6); burst(p[0], p[1], "#FFFFFF", 18, 1.2);
+      V.rings.push({ x: p[0], y: p[1], r: 0, col: COL.chest, life: 0.8, t: 0 });
     }
     V.bump = function (d) {
       /* a swipe that does nothing: a small lean (and step) towards it and a recoil, the head lagging (see poseIdle) */
@@ -1117,13 +1161,9 @@ const RENDER = (function () {
         } else if (k === T.GEM && !(vs.gems >>> L.gemIdx[i] & 1)) {
           const b = Math.sin(t * 2.5 + i) * cs * 0.035, s = cs * 0.27;
           c.fillStyle = "rgba(255,238,26,.28)"; c.beginPath(); c.arc(x + m, y + m + b, cs * 0.42, 0, TAU); c.fill();
-          c.save(); c.translate(x + m, y + m + b);
-          c.fillStyle = COL.ink; c.beginPath(); c.moveTo(0, -s * 1.35); c.lineTo(s * 1.05, 0); c.lineTo(0, s * 1.35); c.lineTo(-s * 1.05, 0); c.closePath(); c.fill();
-          const g = c.createLinearGradient(-s, -s, s, s); g.addColorStop(0, "#FF9F1A"); g.addColorStop(0.5, COL.gem); g.addColorStop(1, "#19E3E3");
-          c.fillStyle = g; c.beginPath(); c.moveTo(0, -s); c.lineTo(s * 0.72, 0); c.lineTo(0, s); c.lineTo(-s * 0.72, 0); c.closePath(); c.fill();
-          c.restore();
+          c.save(); c.translate(x + m, y + m + b); gemIcon(c, s); c.restore();
         } else if (k === T.CHEST) {
-          drawChest(c, x, y, cs, R.chestOpen(L, vs), V.won, L.gems.length - R.popcount(vs.gems), t);
+          drawChest(c, i, R.chestOpen(L, vs), V.won, L.gems.length - R.popcount(vs.gems), t);
         } else if (k === T.MAGNET) {
           /* the field: faint arcs on its open faces */
           c.strokeStyle = "rgba(61,107,255,.5)"; c.lineWidth = Math.max(1, cs * 0.035);
@@ -1158,22 +1198,374 @@ const RENDER = (function () {
       c.fillStyle = COL.ink; c.beginPath(); c.arc(0, 0, r * 0.18, 0, TAU); c.fill();
       c.restore();
     }
-    function drawChest(c, x, y, cs, open, won, left, t) {
-      const m = cs / 2, w = cs * 0.62, h = cs * 0.44, X = x + m - w / 2, Y = y + m - h / 2 + cs * 0.06;
-      const glow = 0.5 + 0.5 * Math.sin(t * 3);
-      if (open) { c.fillStyle = "rgba(255,196,0," + (0.18 + glow * 0.14) + ")"; c.beginPath(); c.arc(x + m, y + m, cs * 0.48, 0, TAU); c.fill(); }
-      c.fillStyle = COL.ink; rr(c, X - cs * 0.04, Y - cs * 0.04, w + cs * 0.08, h + cs * 0.08, cs * 0.08); c.fill();
-      c.fillStyle = COL.chest; rr(c, X, Y, w, h, cs * 0.05); c.fill();
-      /* lid */
-      const lift = won ? cs * 0.16 : 0;
-      c.fillStyle = COL.ink; rr(c, X - cs * 0.06, Y - cs * 0.06 - lift, w + cs * 0.12, h * 0.42, cs * 0.07); c.fill();
-      c.fillStyle = "#FFDB4D"; rr(c, X - cs * 0.02, Y - cs * 0.03 - lift, w + cs * 0.04, h * 0.3, cs * 0.05); c.fill();
-      c.fillStyle = COL.ink; c.fillRect(x + m - cs * 0.05, Y + h * 0.25, cs * 0.1, cs * 0.12);
-      if (!open && left > 0) {
-        c.fillStyle = COL.ink; c.beginPath(); c.arc(X + w + cs * 0.02, Y - cs * 0.02, cs * 0.15, 0, TAU); c.fill();
-        c.fillStyle = COL.gem; c.font = "700 " + Math.round(cs * 0.2) + "px ui-monospace, Menlo, monospace"; c.textAlign = "center"; c.textBaseline = "middle";
-        c.fillText(String(left), X + w + cs * 0.02, Y - cs * 0.01);
+    /* the gem (see T.GEM): an ink diamond and the faceted gradient inside it, s its half height, at the origin */
+    function gemIcon(c, s) {
+      c.fillStyle = COL.ink; c.beginPath(); c.moveTo(0, -s * 1.35); c.lineTo(s * 1.05, 0); c.lineTo(0, s * 1.35); c.lineTo(-s * 1.05, 0); c.closePath(); c.fill();
+      const g = c.createLinearGradient(-s, -s, s, s); g.addColorStop(0, "#FF9F1A"); g.addColorStop(0.5, COL.gem); g.addColorStop(1, "#19E3E3");
+      c.fillStyle = g; c.beginPath(); c.moveTo(0, -s); c.lineTo(s * 0.72, 0); c.lineTo(0, s); c.lineTo(-s * 0.72, 0); c.closePath(); c.fill();
+    }
+    /* ---------- the chest ----------
+       A box standing on the floor of its cell (CHEST_BOX, CHEST), drawn the way buildCache draws the walls: every point
+       at depth z down the walls is scaled about the vanishing point by depthScale, so a chest leans like the walls round
+       it, differently on the left of the maze than on the right; a side face shows only if it turns towards the
+       vanishing point; faces are shaded by which way they face, lit from the top left, with lit bevels and dark seams;
+       and a soft shadow falls on the floor to the bottom right. It is seen through the floor's footprint only (as the
+       trail and the stickman are), so the walls' tops in front of it hide its foot as they hide the floor. Its body
+       is cached (see chestCached); only the glow, glints, the badge and the opening lid are drawn every frame. */
+    const CB = CHEST_BOX;
+    /* where a point of the grid (x, y, css px) at depth z draws */
+    function proj(x, y, z) { const s = depthScale(V, z); return [V.vpx + (x - V.vpx) * s, V.vpy + (y - V.vpy) * s]; }
+    /* the chest in cell i: its middle (x, y on the grid), the body's and the lid's footprints, the lid's size (lw, ld)
+       and thickness (tH, px), and px per unit of depth (k: a wall's height, as on the middle row) */
+    function chestGeo(i) {
+      const cs = V.cs, x = cx(i), y = cy(i), hw = CB.w * cs / 2, hd = CB.d * cs / 2, o = CB.lip * cs, k = WALL_H * cs;
+      return {
+        i: i, cs: cs, x: x, y: y, k: k, lw: 2 * (hw + o), ld: 2 * (hd + o), tH: (CB.rim - CB.top) * k,
+        body: { x0: x - hw, y0: y - hd, x1: x + hw, y1: y + hd, r: CB.r * cs },
+        lid: { x0: x - hw - o, y0: y - hd - o, x1: x + hw + o, y1: y + hd + o, r: (CB.r + 0.02) * cs }
+      };
+    }
+    /* a point of the lid, swung open th about its hinge (its back bottom edge): x across, a forward from the hinge, b up
+       from its underside */
+    function lidPt(G, th, x, a, b) {
+      const y = G.lid.y0 + a * Math.cos(th) - b * Math.sin(th), h = a * Math.sin(th) + b * Math.cos(th);
+      return proj(x, y, CB.rim - h / G.k);
+    }
+    /* the transform that takes the lid's own frame (u across from its left, v forward from its back, css px) to the
+       screen, on its top (b = tH) or its underside (b = 0). Affine from three corners: across a lid, perspective's
+       foreshortening is far below a pixel */
+    function lidXf(G, th, b) {
+      const l = G.lid, O = lidPt(G, th, l.x0, 0, b), U = lidPt(G, th, l.x1, 0, b), W = lidPt(G, th, l.x0, G.ld, b);
+      return [(U[0] - O[0]) / G.lw, (U[1] - O[1]) / G.lw, (W[0] - O[0]) / G.ld, (W[1] - O[1]) / G.ld, O[0], O[1]];
+    }
+    function clipFloor(c) { if (V.floorPath) { c.translate(V.ox, V.oy); c.clip(V.floorPath); c.translate(-V.ox, -V.oy); } }
+    /* a face's colour (see CHEST.wood): a mix of the front, lit and shaded faces' by its normal, at its top (k 0) or foot */
+    function chestTone(T, nx, ny, k) {
+      const wf = Math.max(0, ny), wl = Math.max(0, -nx), ws = Math.max(0, nx), wt = wf + wl + ws || 1;
+      return "rgb(" + [0, 1, 2].map(function (j) { return Math.round((T.front[k][j] * wf + T.lit[k][j] * wl + T.shaded[k][j] * ws) / wt); }).join(",") + ")";
+    }
+    function poly(c, q) { c.beginPath(); c.moveTo(q[0][0], q[0][1]); for (let j = 1; j < q.length; j++) c.lineTo(q[j][0], q[j][1]); c.closePath(); }
+    /* a face q (top edge q0 -> q1, foot q2 -> q3), shaded from its top to its foot */
+    function chestFace(c, q, T, nx, ny) {
+      c.fillStyle = lGrad(c, (q[0][0] + q[1][0]) / 2, (q[0][1] + q[1][1]) / 2, (q[2][0] + q[3][0]) / 2, (q[2][1] + q[3][1]) / 2, [[0, chestTone(T, nx, ny, 0)], [1, chestTone(T, nx, ny, 1)]]);
+      poly(c, q); c.fill();
+    }
+    /* the part of a face q from a to b across it and v0 to v1 down it (shares) */
+    function subFace(q, a, b, v0, v1) {
+      const L = function (p, r, s) { return [p[0] + (r[0] - p[0]) * s, p[1] + (r[1] - p[1]) * s]; };
+      const t0 = L(q[0], q[1], a), t1 = L(q[0], q[1], b), f0 = L(q[3], q[2], a), f1 = L(q[3], q[2], b);
+      return [L(t0, f0, v0), L(t1, f1, v0), L(t1, f1, v1), L(t0, f0, v1)];
+    }
+    /* a rounded rectangle's outline at depth z, as points (each corner's arc in a few pieces) */
+    function rrPts(b, z) {
+      const out = [], C = [[b.x1 - b.r, b.y0 + b.r, -Math.PI / 2], [b.x1 - b.r, b.y1 - b.r, 0], [b.x0 + b.r, b.y1 - b.r, Math.PI / 2], [b.x0 + b.r, b.y0 + b.r, Math.PI]];
+      for (const k of C) for (let j = 0; j <= 4; j++) { const a = k[2] + j / 4 * Math.PI / 2; out.push(proj(k[0] + Math.cos(a) * b.r, k[1] + Math.sin(a) * b.r, z)); }
+      return out;
+    }
+    /* the convex hull of points (monotone chain): the outline of a box between two depths */
+    function hull(p) {
+      p = p.slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+      const cr = function (o, a, b) { return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]); }, lo = [], hi = [];
+      for (const q of p) { while (lo.length > 1 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+      for (let j = p.length - 1; j >= 0; j--) { const q = p[j]; while (hi.length > 1 && cr(hi[hi.length - 2], hi[hi.length - 1], q) <= 0) hi.pop(); hi.push(q); }
+      return lo.slice(0, -1).concat(hi.slice(0, -1));
+    }
+    /* a lit edge along the top and left of a rounded rectangle and a dark seam along its bottom and right, inside it
+       (as the walls' tops get theirs): each is the shape less itself moved e towards the other corner */
+    function chestEdges(c, x, y, w, h, r, e, lit, dark) {
+      c.save(); rr(c, x, y, w, h, r); c.clip();
+      for (const s of [1, -1]) {
+        c.beginPath(); c.rect(x - w, y - h, w * 3, h * 3); rrAdd(c, x + s * e, y + s * e, w, h, r);
+        c.fillStyle = s > 0 ? lit : dark; c.fill("evenodd");
       }
+      c.restore();
+    }
+    /* the soft shadows on the floor: a tight one right at its foot and the walls' soft one, cast to the bottom right.
+       Each is the shadow of its foot drawn far off to the left, so only the shadow lands */
+    function chestShadow(c, G) {
+      const b = G.body, s = depthScale(V, 1), a = proj(b.x0, b.y0, 1), cs = G.cs, dpr = V.dpr, BIG = V.w + V.h + 64 * cs;
+      c.save(); c.fillStyle = "#000";
+      for (const L of [[0.02, 0.06, CHEST.contact], [0.07, 0.17, MAZE.shade]]) {
+        c.shadowColor = L[2]; c.shadowBlur = cs * L[1] * dpr; c.shadowOffsetX = (BIG + cs * L[0]) * dpr; c.shadowOffsetY = cs * L[0] * dpr;
+        rr(c, a[0] - BIG, a[1], (b.x1 - b.x0) * s, (b.y1 - b.y0) * s, b.r * s); c.fill();
+      }
+      c.restore();
+    }
+    /* the body: a box from the floor up to the rim. Its outline is the hull of its rounded top and foot; inside it, the
+       faces that turn towards the vanishing point (the front always, a side only off the maze's middle), each shaded
+       for its facing, with a plank seam along it, and the gold bands and the hasp down the front */
+    function chestBody(c, G) {
+      const b = G.body, l = G.lid, cs = G.cs, h = hull(rrPts(b, CB.rim).concat(rrPts(b, 1)));
+      c.save(); poly(c, h); c.fillStyle = chestTone(CHEST.wood, 0, 1, 1); c.fill(); c.clip();
+      const P = proj, lw = Math.max(0.6, cs * 0.016);
+      const faces = [];
+      if (V.vpx < b.x0) faces.push([-1, 0, [P(b.x0, b.y0, CB.rim), P(b.x0, b.y1, CB.rim), P(b.x0, b.y1, 1), P(b.x0, b.y0, 1)]]);
+      if (V.vpx > b.x1) faces.push([1, 0, [P(b.x1, b.y1, CB.rim), P(b.x1, b.y0, CB.rim), P(b.x1, b.y0, 1), P(b.x1, b.y1, 1)]]);
+      if (V.vpy > b.y1) faces.push([0, 1, [P(b.x0, b.y1, CB.rim), P(b.x1, b.y1, CB.rim), P(b.x1, b.y1, 1), P(b.x0, b.y1, 1)]]);
+      for (const f of faces) {
+        const q = f[2];
+        chestFace(c, q, CHEST.wood, f[0], f[1]);
+        /* a plank seam halfway down, and a soft darkening into the floor */
+        const m = subFace(q, 0, 1, 0.5, 0.5);
+        c.strokeStyle = CHEST.plank; c.lineWidth = lw; c.beginPath(); c.moveTo(m[0][0], m[0][1]); c.lineTo(m[1][0], m[1][1]); c.stroke();
+        if (f[1]) {
+          /* down the front: the lid's bands (where they wrap over its front edge) and the hasp under the lock */
+          const fr = function (x) { return (x - b.x0) / (b.x1 - b.x0); };
+          for (const u of CB.bands) {
+            const bx = l.x0 + G.lw * u, bw = G.lw * CB.band / 2, s = subFace(q, fr(bx - bw), fr(bx + bw), 0, 1);
+            chestFace(c, s, CHEST.goldFace, 0, 1);
+            c.strokeStyle = CHEST.goldEdge; c.lineWidth = lw; c.beginPath(); c.moveTo(s[0][0], s[0][1]); c.lineTo(s[3][0], s[3][1]); c.stroke();
+            c.strokeStyle = CHEST.goldSeam; c.beginPath(); c.moveTo(s[1][0], s[1][1]); c.lineTo(s[2][0], s[2][1]); c.stroke();
+          }
+          const hp = subFace(q, fr(G.x - cs * 0.055), fr(G.x + cs * 0.055), 0, 0.5);
+          chestFace(c, hp, CHEST.goldFace, 0, 1);
+          c.fillStyle = CHEST.keyhole; poly(c, subFace(q, fr(G.x - cs * 0.018), fr(G.x + cs * 0.018), 0.14, 0.36)); c.fill();
+        }
+      }
+      c.restore();
+      /* a faint rim, so the wood holds its shape against the pale floor */
+      c.strokeStyle = CHEST.rim; c.lineWidth = 1 / V.dpr; poly(c, h); c.stroke();
+    }
+    /* the keyhole on the lock plate, in the lid's frame */
+    function keyholePath(c, G) {
+      const w = G.lw, d = G.ld, pw = w * 0.2, ph = d * 0.34, kx = w / 2, ky = d - ph * 0.6, kr = pw * 0.17;
+      c.beginPath(); c.arc(kx, ky, kr, 0, TAU);
+      c.moveTo(kx - kr * 0.55, ky); c.lineTo(kx + kr * 0.55, ky); c.lineTo(kx + kr * 0.85, d - ph * 0.14); c.lineTo(kx - kr * 0.85, d - ph * 0.14); c.closePath();
+    }
+    /* the lid's top, in its own frame (u across, v forward): domed wood with a raised panel and plank seams, two gold
+       bands from back to front, a gold cap on each corner and the lock plate on its front edge; lit edges top and left,
+       dark seams bottom and right */
+    function chestLidTop(c, G) {
+      const w = G.lw, d = G.ld, cs = G.cs, r = G.lid.r, lw = Math.max(0.6, cs * 0.016), e = Math.max(0.6, cs * 0.024);
+      c.fillStyle = lGrad(c, 0, 0, w, d, CHEST.lid); rr(c, 0, 0, w, d, r); c.fill();
+      c.save(); rr(c, 0, 0, w, d, r); c.clip();
+      /* the raised panel, its planks running across */
+      const p = Math.min(w, d) * 0.14, pr = r * 0.6;
+      c.fillStyle = lGrad(c, p, p, w - p, d - p, CHEST.panel); rr(c, p, p, w - 2 * p, d - 2 * p, pr); c.fill();
+      chestEdges(c, p, p, w - 2 * p, d - 2 * p, pr, e * 0.8, CHEST.panelEdge, CHEST.seam);
+      c.strokeStyle = CHEST.plank; c.lineWidth = lw; c.beginPath();
+      for (const k of [1 / 3, 2 / 3]) { const y = p + (d - 2 * p) * k; c.moveTo(p, y); c.lineTo(w - p, y); }
+      c.stroke();
+      /* the bands */
+      const bw = w * CB.band;
+      for (const u of CB.bands) {
+        const x = w * u - bw / 2;
+        c.fillStyle = lGrad(c, x, 0, x + bw, d, CHEST.gold); c.fillRect(x, -1, bw, d + 2);
+        chestEdges(c, x, -e, bw, d + 2 * e, 0, e * 0.7, CHEST.goldEdge, CHEST.goldSeam);
+        if (cs >= 22) for (const v of [0.22, 0.78]) {
+          c.fillStyle = CHEST.goldSeam; c.beginPath(); c.arc(x + bw / 2 + e * 0.3, d * v + e * 0.3, bw * 0.17, 0, TAU); c.fill();
+          c.fillStyle = CHEST.goldEdge; c.beginPath(); c.arc(x + bw / 2 - e * 0.15, d * v - e * 0.15, bw * 0.12, 0, TAU); c.fill();
+        }
+      }
+      /* the corner caps: a gold triangle on each corner, its inner edge a seam */
+      const cc = Math.min(w, d) * 0.26;
+      for (const k of [[0, 0, 1, 1], [w, 0, -1, 1], [w, d, -1, -1], [0, d, 1, -1]]) {
+        c.beginPath(); c.moveTo(k[0], k[1]); c.lineTo(k[0] + k[2] * cc, k[1]); c.lineTo(k[0], k[1] + k[3] * cc); c.closePath();
+        c.fillStyle = lGrad(c, k[0], k[1], k[0] + k[2] * cc, k[1] + k[3] * cc, CHEST.gold); c.fill();
+        c.strokeStyle = CHEST.goldSeam; c.lineWidth = lw;
+        c.beginPath(); c.moveTo(k[0] + k[2] * cc, k[1]); c.lineTo(k[0], k[1] + k[3] * cc); c.stroke();
+      }
+      /* the dome: a soft highlight across the lit corner, a shade into the far one */
+      c.fillStyle = lGrad(c, 0, 0, w, d, CHEST.dome); c.fillRect(0, 0, w, d);
+      /* the lock plate, over the front edge */
+      const pw = w * 0.2, ph = d * 0.34;
+      c.beginPath(); rrAdd(c, w / 2 - pw / 2, d - ph, pw, ph + r, [pw * 0.4, pw * 0.4, 0, 0]);
+      c.fillStyle = lGrad(c, w / 2 - pw / 2, d - ph, w / 2 + pw / 2, d, CHEST.gold); c.fill();
+      chestEdges(c, w / 2 - pw / 2, d - ph, pw, ph + r, pw * 0.4, e * 0.7, CHEST.goldEdge, CHEST.goldSeam);
+      keyholePath(c, G); c.fillStyle = CHEST.keyhole; c.fill();
+      c.restore();
+      chestEdges(c, 0, 0, w, d, r, e, MAZE.bevel, CHEST.seam);
+    }
+    /* the lid's underside, once it has swung open far enough to be seen: darker wood, its planks across */
+    function chestLidUnder(c, G, lit) {
+      const w = G.lw, d = G.ld, cs = G.cs, r = G.lid.r, p = Math.min(w, d) * 0.12, e = Math.max(0.6, cs * 0.03);
+      c.fillStyle = lGrad(c, 0, 0, w, d, CHEST.under); rr(c, 0, 0, w, d, r); c.fill();
+      /* its frame (the lid's rim, a lighter wood) round a recessed inner panel, the planks across it */
+      c.fillStyle = lGrad(c, 0, 0, w, d, CHEST.lid); c.beginPath(); rrAdd(c, 0, 0, w, d, r); rrAdd(c, p, p, w - 2 * p, d - 2 * p, r * 0.5); c.fill("evenodd");
+      chestEdges(c, p, p, w - 2 * p, d - 2 * p, r * 0.5, e, CHEST.seam, CHEST.panelEdge);
+      c.strokeStyle = CHEST.plank; c.lineWidth = Math.max(0.6, cs * 0.016); c.beginPath();
+      for (const k of [1 / 3, 2 / 3]) { const y = p + (d - 2 * p) * k; c.moveTo(p, y); c.lineTo(w - p, y); }
+      c.stroke();
+      chestEdges(c, 0, 0, w, d, r, e, MAZE.bevel, CHEST.seam);
+      /* lit warm from the hinge by the gold below it */
+      if (lit > 0.01) {
+        c.save(); c.globalCompositeOperation = "lighter";
+        c.fillStyle = lGrad(c, 0, 0, 0, d, [[0, "rgba(" + CHEST.glow + "," + 0.3 * lit + ")"], [0.6, "rgba(" + CHEST.glow + "," + 0.06 * lit + ")"], [1, "rgba(" + CHEST.glow + ",0)"]]);
+        rr(c, 0, 0, w, d, r); c.fill(); c.restore();
+      }
+    }
+    /* the lid, swung open th about its hinge: its underside's outline (rounding the slab's corners), its front edge and
+       the side edge towards the vanishing point (with the bands and the lock plate wrapping over the front), then the
+       top or, once it faces away, the underside */
+    function chestLid(c, G, th, lit) {
+      const l = G.lid, D = G.ld, H = G.tH, r = l.r, cs = G.cs, top = lidXf(G, th, H), bot = lidXf(G, th, 0);
+      const P = function (x, a, b) { return lidPt(G, th, x, a, b); };
+      c.save(); c.transform(bot[0], bot[1], bot[2], bot[3], bot[4], bot[5]);
+      c.fillStyle = chestTone(CHEST.wood, 0, 1, 1); rr(c, 0, 0, G.lw, D, r); c.fill(); c.restore();
+      /* the sides: a side shows towards the vanishing point, as the body's do */
+      if (V.vpx < l.x0) chestFace(c, [P(l.x0, r, H), P(l.x0, D - r, H), P(l.x0, D - r, 0), P(l.x0, r, 0)], CHEST.wood, -1, 0);
+      if (V.vpx > l.x1) chestFace(c, [P(l.x1, D - r, H), P(l.x1, r, H), P(l.x1, r, 0), P(l.x1, D - r, 0)], CHEST.wood, 1, 0);
+      const q = [P(l.x0 + r, D, H), P(l.x1 - r, D, H), P(l.x1 - r, D, 0), P(l.x0 + r, D, 0)];
+      if ((q[1][0] - q[0][0]) * (q[2][1] - q[1][1]) - (q[1][1] - q[0][1]) * (q[2][0] - q[1][0]) < 0) {
+        chestFace(c, q, CHEST.wood, 0, 1);
+        const fr = function (u) { return (u - r) / (G.lw - 2 * r); };
+        for (const u of CB.bands) chestFace(c, subFace(q, fr(G.lw * (u - CB.band / 2)), fr(G.lw * (u + CB.band / 2)), 0, 1), CHEST.goldFace, 0, 1);
+        chestFace(c, subFace(q, fr(G.lw * 0.4), fr(G.lw * 0.6), 0, 1), CHEST.goldFace, 0, 1);
+      }
+      if (top[0] * top[3] - top[1] * top[2] > 0) { c.save(); c.transform(top[0], top[1], top[2], top[3], top[4], top[5]); chestLidTop(c, G); c.restore(); }
+      else { c.save(); c.transform(bot[0], bot[1], bot[2], bot[3], bot[4], bot[5]); chestLidUnder(c, G, lit); c.restore(); }
+    }
+    /* the closed chest, still: its shadow, body and lid, drawn once into a canvas of its own (on whole device pixels,
+       like buildCache's) and redrawn only when the layout or the floor changes */
+    function chestCached(c, G) {
+      const dpr = V.dpr, cs = G.cs, key = V.cacheKey + "|" + V.w + "|" + V.h;
+      let e = V.chestC[G.i];
+      if (!e || e.k !== key) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const z of [0, 1]) for (const p of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+          const q = proj(G.x + p[0] * cs / 2, G.y + p[1] * cs / 2, z);
+          x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]);
+        }
+        const m = cs * 0.35, bx = Math.floor((x0 - m) * dpr) / dpr, by = Math.floor((y0 - m) * dpr) / dpr;
+        const cv2 = (e && e.cv) || document.createElement("canvas"), w = Math.ceil((x1 + m - bx) * dpr), h = Math.ceil((y1 + m - by) * dpr);
+        if (cv2.width !== w || cv2.height !== h) { cv2.width = w; cv2.height = h; }
+        const x = cv2.getContext("2d");
+        x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, w, h);
+        x.setTransform(dpr, 0, 0, dpr, -bx * dpr, -by * dpr);
+        x.save(); clipFloor(x); chestShadow(x, G); chestBody(x, G); chestLid(x, G, 0); x.restore();
+        e = V.chestC[G.i] = { k: key, cv: cv2, x: bx, y: by };
+      }
+      c.drawImage(e.cv, e.x, e.y, e.cv.width / dpr, e.cv.height / dpr);
+    }
+    /* light, added to what is under it: a soft glow on the floor round a chest that can be opened (pulsing slowly), or
+       swelling as it opens and settling */
+    function chestGlow(c, G, a, r) {
+      const p = proj(G.x, G.y, 1), R2 = r * depthScale(V, 1);
+      c.save(); clipFloor(c); c.globalCompositeOperation = "lighter";
+      const g = c.createRadialGradient(p[0], p[1], 0, p[0], p[1], R2);
+      g.addColorStop(0, "rgba(" + CHEST.glow + "," + a + ")"); g.addColorStop(0.45, "rgba(" + CHEST.glow + "," + a * 0.45 + ")"); g.addColorStop(1, "rgba(" + CHEST.glow + ",0)");
+      c.fillStyle = g; c.fillRect(p[0] - R2, p[1] - R2, R2 * 2, R2 * 2); c.restore();
+    }
+    /* a four-pointed glint */
+    function glint(c, x, y, s) {
+      c.beginPath(); c.moveTo(x, y - s);
+      c.quadraticCurveTo(x, y, x + s, y); c.quadraticCurveTo(x, y, x, y + s); c.quadraticCurveTo(x, y, x - s, y); c.quadraticCurveTo(x, y, x, y - s);
+      c.fill();
+    }
+    /* ready to open: light leaking out under the lid's front edge, the keyhole lit, and now and then a glint on a corner */
+    function chestReady(c, G, t) {
+      const cs = G.cs, l = G.lid, pulse = RM ? 0.6 : 0.5 + 0.5 * Math.sin(t * 2.4), dpr = V.dpr;
+      c.save(); clipFloor(c); c.globalCompositeOperation = "lighter";
+      c.shadowColor = "rgba(" + CHEST.glow + ",.9)"; c.shadowBlur = cs * (0.12 + 0.08 * pulse) * dpr;
+      const a = lidPt(G, 0, l.x0 + l.r, G.ld, 0), b = lidPt(G, 0, l.x1 - l.r, G.ld, 0);
+      c.strokeStyle = "rgba(" + CHEST.light + "," + (0.35 + 0.35 * pulse) + ")"; c.lineWidth = Math.max(1, cs * 0.035); c.lineCap = "round";
+      c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke();
+      const xf = lidXf(G, 0, G.tH);
+      c.save(); c.transform(xf[0], xf[1], xf[2], xf[3], xf[4], xf[5]);
+      c.fillStyle = "rgba(" + CHEST.light + "," + (0.75 + 0.25 * pulse) + ")"; keyholePath(c, G); c.fill(); c.restore();
+      c.shadowBlur = 0;
+      if (!RM) for (let j = 0; j < 3; j++) {
+        const k = Math.pow(Math.max(0, Math.sin(t * 0.9 + j * 2.1 + G.i)), 14);
+        if (k < 0.02) continue;
+        const u = j === 1 ? G.lw - l.r : l.r, v = j === 2 ? G.ld - l.r : l.r, p = lidPt(G, 0, l.x0 + u, v, G.tH);
+        c.fillStyle = "rgba(" + CHEST.light + "," + k + ")"; glint(c, p[0], p[1], cs * 0.13 * (0.5 + 0.5 * k));
+      }
+      c.restore();
+    }
+    /* idle: every few seconds a glint sweeps down the bands, back to front */
+    function chestSweep(c, G, t) {
+      if (RM) return;
+      const q = ((t + G.i * 0.37) % 4.5) / 0.75;
+      if (q >= 1) return;
+      const w = G.lw, d = G.ld, bw = w * CB.band, v = d * (-0.3 + 1.6 * q), xf = lidXf(G, 0, G.tH);
+      c.save(); clipFloor(c); c.transform(xf[0], xf[1], xf[2], xf[3], xf[4], xf[5]); c.globalCompositeOperation = "lighter";
+      c.beginPath(); for (const u of CB.bands) c.rect(w * u - bw / 2, 0, bw, d); c.clip();
+      c.fillStyle = lGrad(c, 0, v - d * 0.22, 0, v + d * 0.22, [[0, "rgba(" + CHEST.light + ",0)"], [0.5, "rgba(" + CHEST.light + ",.65)"], [1, "rgba(" + CHEST.light + ",0)"]]);
+      c.fillRect(0, v - d * 0.22, w, d * 0.44); c.restore();
+    }
+    /* the gems still to take: a white pill floating over the back of the lid, with the gem and the count */
+    function chestBadge(c, G, n) {
+      const top = lidPt(G, 0, G.x, 0, G.tH), h = Math.max(10, G.cs * 0.36), txt = String(n), cs = G.cs;
+      c.save();
+      c.font = "700 " + Math.round(h * 0.72) + "px ui-monospace, Menlo, monospace"; c.textAlign = "left"; c.textBaseline = "middle";
+      const tw = c.measureText(txt).width, pad = h * 0.3, gw = h * 0.5, w = pad + gw + h * 0.16 + tw + pad * 0.9;
+      const x = top[0] - w / 2, y = top[1] - h - cs * 0.04;
+      c.shadowColor = CHEST.badgeShade; c.shadowBlur = h * 0.35 * V.dpr; c.shadowOffsetY = h * 0.08 * V.dpr;
+      c.fillStyle = CHEST.badge; rr(c, x, y, w, h, h / 2); c.fill();
+      c.shadowColor = "rgba(0,0,0,0)";
+      c.save(); c.translate(x + pad + gw / 2, y + h / 2); gemIcon(c, h * 0.27); c.restore();
+      c.fillStyle = COL.ink; c.fillText(txt, x + pad + gw + h * 0.16, y + h * 0.53);
+      c.restore();
+    }
+    /* won: the lid swings open on its hinge (CB.openT s, eased; at once with reduced motion), showing the dark inside
+       and the gold in it, and a shaft of light rises out of it. Drawn live: it only happens once a level */
+    function chestOpening(c, G, t) {
+      const cs = G.cs, b = G.body, u = RM ? 1 : clamp((V.time - V.chestOpenT) / CB.openT, 0, 1), th = CB.open * easeOut(u);
+      const xf = lidXf(G, th, G.tH), shut = xf[0] * xf[3] - xf[1] * xf[2] > 0;
+      /* the lid: in front of the box while its top still faces the viewer, behind it once it has swung past. Seen
+         through the floor and anywhere above its hinge, where it rises over the walls behind it */
+      const lid = function () {
+        c.save();
+        if (V.floorPath) {
+          const hy = lidPt(G, 0, G.x, 0, 0)[1], p = new Path2D(V.floorPath);
+          p.rect(-V.ox - 4 * cs, -V.oy - 4 * cs, V.w + 8 * cs, hy + 4 * cs);
+          c.translate(V.ox, V.oy); c.clip(p); c.translate(-V.ox, -V.oy);
+        }
+        chestLid(c, G, th, smooth(u)); c.restore();
+      };
+      if (!shut) lid();
+      c.save(); clipFloor(c); chestShadow(c, G); chestBody(c, G);
+      /* the rim, and the inside: the back wall's inner face down to the gold, which lies a little below the rim */
+      const s = depthScale(V, CB.rim), a = proj(b.x0, b.y0, CB.rim);
+      c.fillStyle = chestTone(CHEST.wood, -1, 0, 0); rr(c, a[0], a[1], (b.x1 - b.x0) * s, (b.y1 - b.y0) * s, b.r * s); c.fill();
+      const wt = cs * 0.045, ib = { x0: b.x0 + wt, y0: b.y0 + wt, x1: b.x1 - wt, y1: b.y1 - wt, r: b.r * 0.6 };
+      const ia = proj(ib.x0, ib.y0, CB.rim), iw = (ib.x1 - ib.x0) * s, ih = (ib.y1 - ib.y0) * s;
+      c.save(); rr(c, ia[0], ia[1], iw, ih, ib.r * s); c.clip();
+      c.fillStyle = vGrad(c, ia[1], ia[1] + ih, CHEST.inside); c.fillRect(ia[0], ia[1], iw, ih);
+      const zg = CB.rim + 0.28, sg = depthScale(V, zg), ga = proj(ib.x0, ib.y0, zg), gw = (ib.x1 - ib.x0) * sg, gh = (ib.y1 - ib.y0) * sg;
+      c.fillStyle = lGrad(c, ga[0], ga[1], ga[0] + gw, ga[1] + gh, CHEST.pile); rr(c, ga[0], ga[1], gw, gh, ib.r * sg); c.fill();
+      /* coins heaped on it, back to front, each lit top left with a dark rim; a heap rising in the middle (drawn a
+         little larger and nearer the viewer there) */
+      const cr = cs * 0.07;
+      for (const k of CHEST_COINS) {
+        const hx = ga[0] + gw * k[0], hy = ga[1] + gh * k[1] - cs * 0.06 * (1 - Math.abs(k[0] - 0.5) * 2), r2 = cr * (0.85 + 0.3 * (1 - Math.abs(k[0] - 0.5) * 2));
+        c.beginPath(); c.ellipse(hx, hy, r2, r2 * 0.82, 0, 0, TAU);
+        c.fillStyle = lGrad(c, hx - r2, hy - r2, hx + r2, hy + r2, CHEST.coins); c.fill();
+        c.strokeStyle = CHEST.goldSeam; c.lineWidth = Math.max(0.5, cs * 0.012); c.stroke();
+        c.beginPath(); c.ellipse(hx, hy, r2 * 0.6, r2 * 0.48, 0, Math.PI * 1.05, Math.PI * 1.7); c.strokeStyle = CHEST.goldEdge; c.stroke();
+      }
+      /* the inner walls' shade over the pile's edges: deepest at the back, under the rim */
+      c.fillStyle = vGrad(c, ia[1], ia[1] + ih * 0.5, [[0, "rgba(42,22,8,.55)"], [1, "rgba(42,22,8,0)"]]); c.fillRect(ia[0], ia[1], iw, ih * 0.5);
+      c.restore(); c.restore();
+      if (shut) lid();
+      /* the shaft of light, rising out of the opening (towards the viewer, away from the vanishing point), additive */
+      const k = smooth(u) * (RM ? 0.85 : 0.8 + 0.2 * Math.sin(t * 2.2)), zt = CB.rim - 2.4, inset = cs * 0.05;
+      const sb = { x0: ib.x0 + inset, y0: ib.y0 + inset, x1: ib.x1 - inset, y1: ib.y1 - inset, r: ib.r };
+      const h = hull(rrPts(sb, CB.rim).concat(rrPts(sb, zt))), p0 = proj(G.x, G.y, CB.rim), p1 = proj(G.x, G.y, zt);
+      if (k > 0.01) {
+        c.save(); c.globalCompositeOperation = "lighter";
+        c.fillStyle = lGrad(c, p0[0], p0[1], p1[0], p1[1], [[0, "rgba(" + CHEST.light + "," + 0.75 * k + ")"], [0.35, "rgba(" + CHEST.light + "," + 0.3 * k + ")"], [1, "rgba(" + CHEST.light + ",0)"]]);
+        poly(c, h); c.fill();
+        /* and a brighter core up its middle */
+        const cb = { x0: G.x - cs * 0.08, y0: sb.y0, x1: G.x + cs * 0.08, y1: sb.y1, r: 0 }, h2 = hull(rrPts(cb, CB.rim).concat(rrPts(cb, zt)));
+        c.fillStyle = lGrad(c, p0[0], p0[1], p1[0], p1[1], [[0, "rgba(" + CHEST.light + "," + 0.5 * k + ")"], [0.5, "rgba(" + CHEST.light + "," + 0.12 * k + ")"], [1, "rgba(" + CHEST.light + ",0)"]]);
+        poly(c, h2); c.fill(); c.restore();
+      }
+    }
+    function drawChest(c, i, open, won, left, t) {
+      const G = chestGeo(i), cs = G.cs;
+      if (won) {
+        const q = RM ? 1 : clamp((V.time - V.chestOpenT) / 1.2, 0, 1);
+        chestGlow(c, G, 0.55 - 0.25 * smooth(q), cs * (1.05 - 0.25 * smooth(q)));
+        chestOpening(c, G, t);
+        return;
+      }
+      const pulse = RM ? 0.5 : 0.5 + 0.5 * Math.sin(t * 2.4);
+      if (open) chestGlow(c, G, 0.26 + 0.14 * pulse, cs * (0.66 + 0.06 * pulse));
+      chestCached(c, G);
+      if (open) chestReady(c, G, t);
+      chestSweep(c, G, t);
+      if (!open && left > 0) chestBadge(c, G, left);
     }
     /* ---------- the stickman's animation ----------
        Every frame (modelled on shkr's stick()): the state from the segment being played (or idle, the win, the death),
