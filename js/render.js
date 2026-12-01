@@ -148,17 +148,17 @@ const RENDER = (function () {
   const AURA = { rgb: "255,255,255", glow: .34, halo: 1.2, haloA: .6, hz: .45, breathe: .18 };
   const PHONES = "#000";                  /* its headphones */
   /* black headphones on the head (centre x, y; ux, uy: the head's up, from the neck through it), seen side on like
-     the rest of the figure: the near ear cup on the side of the head, a little behind its middle, and the band from
-     the cup up over the crown, standing just proud of the head's outline there. Drawn in the head's own frame (f along
+     the rest of the figure: the near ear cup on the side of the head, a little behind its middle, and the band, one
+     even line running from the cup straight up the side of the head to its top, ending on the head's outline (a
+     headband seen side on, going over the crown to the far ear). Drawn in the head's own frame (f along
      its facing, u up), so it leans, flips and turns with it. S: css px per unit (the band is never under ~1.3px) */
   function headphones(c, x, y, ux, uy, S) {
     const R = 0.22, bw = Math.max(0.055, 1.3 / S);
     c.save(); c.transform(uy, -ux, ux, uy, x, y);
     c.strokeStyle = c.fillStyle = PHONES; c.lineWidth = bw;
-    /* the band: up from the cup to the crown, then along the top of the head just outside it */
-    c.beginPath(); c.moveTo(-0.035, 0.04); c.quadraticCurveTo(-0.06, 0.17, -0.04, R + 0.02);
-    c.lineCap = "butt"; c.stroke();
-    c.beginPath(); c.arc(0, 0, R + 0.022, Math.PI / 2 + 0.55, Math.PI / 2 - 0.4, true); c.lineCap = "round"; c.stroke();
+    /* the band: from inside the cup up to the top of the head, bowing very slightly back with its curve */
+    c.beginPath(); c.moveTo(-0.035, 0); c.quadraticCurveTo(-0.05, 0.12, -0.035, R + 0.012);
+    c.lineCap = "round"; c.stroke();
     /* the ear cup */
     c.beginPath(); c.ellipse(-0.035, -0.01, 0.085, 0.115, 0, 0, TAU); c.fill();
     c.restore();
