@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- where js/ is, from this page: "../" in the repo (tools/), "" when the page sits next to js/ -->
+<meta name="root" content="../">
+<title>Shorts Preview</title>
+<!--
+  A throwaway preview: five versions of the stickman's black shorts, side by side, drawn by the real js/render.js
+  (fetched and patched so each card can hook its shorts into body() between the legs and the near arm). Nothing
+  here changes the game. Serve the repo over http to open it (fetch doesn't work from file://):
+    python3 -m http.server   then   http://localhost:8000/tools/shorts-preview.html
+-->
+<style>
+  :root {
+    --bg: #F4F6F8; --card: #ffffff; --ink: #1d232b; --muted: #5d6875; --line: #d9dee4; --accent: #1d232b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg: #14181d; --card: #1c2128; --ink: #e8ecf0; --muted: #9aa5b1; --line: #2c333c; --accent: #e8ecf0; }
+  }
+  :root[data-theme="dark"] { --bg: #14181d; --card: #1c2128; --ink: #e8ecf0; --muted: #9aa5b1; --line: #2c333c; --accent: #e8ecf0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  p.lead { margin: 0 0 16px; color: var(--muted); font-size: 14px; line-height: 1.5; max-width: 760px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 18px; }
+  .controls span { font-family: var(--mono); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+  button { font: 500 13px var(--sans); color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; cursor: pointer; }
+  button[aria-pressed="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; min-width: 0; }
+  .card h2 { font-size: 16px; margin: 0 0 2px; display: flex; gap: 10px; align-items: baseline; }
+  .card h2 b { font-family: var(--mono); font-size: 13px; color: var(--bg); background: var(--accent); border-radius: 6px; padding: 1px 7px; }
+  .card p { margin: 0 0 10px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+  .views { display: grid; grid-template-columns: 1fr 2fr 1.3fr; gap: 8px; align-items: start; }
+  .views canvas { display: block; background: #e2e6eb; }
+  .views .box { position: relative; overflow: hidden; border-radius: 8px; height: 250px; background: #e2e6eb; }
+  .views .box canvas { width: 100%; height: 100%; }
+  .views .box.cam canvas { position: absolute; left: 0; top: 0; width: auto; height: auto; }
+  .views figure { margin: 0; min-width: 0; }
+  .views figcaption { font-family: var(--mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
+  @media (max-width: 760px) { .views { grid-template-columns: 1fr; } }
+  #err { color: #c0392b; font-family: var(--mono); font-size: 13px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Black shorts: five versions</h1>
+  <p class="lead">The real stickman from <code>js/render.js</code> (now white with a thin dark outline), drawn on the Practice Ground greys.
+    Left: standing still, close up. Middle: running close up (a sprint and skid on the floor, a leap to the ceiling, a run upside down, the win dance), the camera following it.
+    Right: a short course at about game size (bump, dashes, plant, dive through a wall, leap to the ceiling, win). Use 0.1× or pause to look at a pose.
+    The shorts follow the leg IK, the run cycle, squash and stretch and the turn round, and fade out as it curls into the ball.
+    None of these is in the game yet.</p>
+  <div class="controls">
+    <span>speed</span>
+    <button data-speed="1" aria-pressed="true">1×</button>
+    <button data-speed="0.35" aria-pressed="false">0.35×</button>
+    <button data-speed="0.1" aria-pressed="false">0.1×</button>
+    <button id="pause" aria-pressed="false">pause</button>
+    <button id="restart">restart course</button>
+  </div>
+  <div id="err"></div>
+  <div class="grid" id="grid"></div>
+</div>
+
+<script>
+"use strict";
+(function () {
+  const ROOT = document.querySelector('meta[name="root"]').content;
+  const TAU = Math.PI * 2;
+  /* pose channels (as in render.js) and the leg's bones */
+  const HIP = 0, NECK = 2, F1 = 6, F2 = 8, KD = 15, BALL = 17, THIGH = 0.44;
+  const BLACK = "#000";
+  const smooth = function (v) { v = Math.max(0, Math.min(1, v)); return v * v * (3 - 2 * v); };
+
+  /* the knee, by the same two-bone IK as render.js's ik() */
+  function knee(ax, ay, bx, by, l1, l2, dir) {
+    let dx = bx - ax, dy = by - ay, d = Math.hypot(dx, dy); const m = l1 + l2 - .002;
+    if (d > m) { dx *= m / d; dy *= m / d; d = m; } if (d < .02) d = .02;
+    const a = Math.atan2(dy, dx), co = (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), k = Math.acos(Math.max(-1, Math.min(1, co))) * dir;
+    return [ax + Math.cos(a + k) * l1, ay + Math.sin(a + k) * l1];
+  }
+  /* one thigh's frame: hip (x, y), u down the thigh, n across it (towards the facing side when the thigh hangs down) */
+  function thigh(p, near) {
+    const f = near ? F1 : F2, k = knee(p[HIP], p[HIP + 1], p[f], p[f + 1], THIGH, THIGH, p[KD]);
+    const ux = (k[0] - p[HIP]) / THIGH, uy = (k[1] - p[HIP + 1]) / THIGH;
+    return { x: p[HIP], y: p[HIP + 1], ux: ux, uy: uy, nx: -uy, ny: ux };
+  }
+  /* the torso's frame at the hip: v up the torso, w across it */
+  function waist(p) {
+    let vx = p[NECK] - p[HIP], vy = p[NECK + 1] - p[HIP + 1]; const l = Math.hypot(vx, vy) || 1; vx /= l; vy /= l;
+    return { x: p[HIP], y: p[HIP + 1], vx: vx, vy: vy, wx: vy, wy: -vx };
+  }
+  const at = function (t, s, w) { return [t.x + t.ux * s + t.nx * w, t.y + t.uy * s + t.ny * w]; };
+  /* a tube down the thigh from the hip to len: half width w0 at the hip, w1 at the hem (a straight hem across it) */
+  function tube(c, t, len, w0, w1) {
+    const a = at(t, 0, w0), b = at(t, len, w1), d = at(t, len, -w1), e = at(t, 0, -w0);
+    c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineTo(d[0], d[1]); c.lineTo(e[0], e[1]); c.closePath();
+  }
+  /* the waistband: a block over the bottom of the torso, h up it, half width w, and the seat round the hip */
+  function band(c, p, h, w) {
+    const q = waist(p), x = q.x, y = q.y;
+    c.moveTo(x + q.wx * w, y + q.wy * w); c.lineTo(x + q.wx * w + q.vx * h, y + q.wy * w + q.vy * h);
+    c.lineTo(x - q.wx * w + q.vx * h, y - q.wy * w + q.vy * h); c.lineTo(x - q.wx * w, y - q.wy * w); c.closePath();
+    c.moveTo(x + w, y); c.arc(x, y, w, 0, TAU);
+  }
+  /* a thin white line from a to b (a stripe, a cuff), never under ~.9px */
+  function white(c, S, pts) {
+    c.beginPath(); for (let i = 0; i < pts.length; i += 2) { c.moveTo(pts[i][0], pts[i][1]); c.lineTo(pts[i + 1][0], pts[i + 1][1]); }
+    c.strokeStyle = "#fff"; c.lineWidth = Math.max(0.026, 0.9 / S); c.lineCap = "butt"; c.stroke();
+  }
+
+  /* the versions. Each draws one layer: near = 0 over the far leg (before the torso and near leg), near = 1 over the
+     near leg (before the near arm). p: the pose (render.js's A.D), S: css px per unit, e: the outline's width */
+  const VERSIONS = [
+    { id: "–", name: "Now: no shorts", note: "The white figure with its dark outline, for comparison.", draw: null },
+    { id: "A", name: "Tight, mid-thigh", note: "Snug black tubes over each upper leg, ending halfway down the thigh, with a waistband over the hip.",
+      draw: function (c, p, near) {
+        const t = thigh(p, near); c.beginPath(); tube(c, t, THIGH * .55, .105, .096); if (near) band(c, p, .1, .108); c.fill();
+      } },
+    { id: "B", name: "Board shorts, to the knee", note: "Looser legs that run down to just above the knee and flare out a little at the hem.",
+      draw: function (c, p, near) {
+        const t = thigh(p, near); c.beginPath(); tube(c, t, THIGH * .93, .11, .155); if (near) band(c, p, .11, .116); c.fill();
+      } },
+    { id: "C", name: "Joined, like the reference", note: "A crotch piece joins the two legs into one shape from the hips down, as in the drawing's pants; legs end above the knee.",
+      draw: function (c, p, near) {
+        const t = thigh(p, near); c.beginPath(); tube(c, t, THIGH * .7, .108, .104);
+        if (near) {
+          /* the crotch: the wedge between the thighs, down to cd from the hip */
+          const o = thigh(p, 0), cd = THIGH * .42;
+          c.moveTo(t.x, t.y); c.lineTo(t.x + t.ux * cd, t.y + t.uy * cd); c.lineTo(o.x + o.ux * cd, o.y + o.uy * cd); c.closePath();
+          band(c, p, .1, .112);
+        }
+        c.fill();
+      } },
+    { id: "D", name: "Running shorts, split + stripe", note: "Short sporty legs with a split cut into the front of the hem and a thin white stripe down the side seam.",
+      draw: function (c, p, near, S) {
+        const t = thigh(p, near), len = THIGH * .5, w0 = .106, w1 = .118, sp = .085;
+        c.beginPath();
+        let q = at(t, 0, w0); c.moveTo(q[0], q[1]);
+        q = at(t, len - sp, w1 * .97); c.lineTo(q[0], q[1]);           /* the split: up from the hem at the front */
+        q = at(t, len, w1 * .25); c.lineTo(q[0], q[1]);
+        q = at(t, len, -w1); c.lineTo(q[0], q[1]);
+        q = at(t, 0, -w0); c.lineTo(q[0], q[1]); c.closePath();
+        if (near) band(c, p, .1, .108);
+        c.fill();
+        if (near) white(c, S, [at(t, -.06, -w0 * .45), at(t, len - .01, -w1 * .45)]);
+      } },
+    { id: "E", name: "Cuffed, above the knee", note: "Straight legs to just above the knee with a white turned-up cuff at the hem and a thin white line along the top of the waistband.",
+      draw: function (c, p, near, S) {
+        const t = thigh(p, near), len = THIGH * .8, w0 = .11, w1 = .122;
+        c.beginPath(); tube(c, t, len, w0, w1); if (near) band(c, p, .12, .114); c.fill();
+        const cf = len - .055, q = waist(p), h = .12 - .02;
+        const pts = [at(t, cf, w1 * .99), at(t, cf, -w1 * .99)];
+        if (near) pts.push([q.x + q.wx * .114 + q.vx * h, q.y + q.wy * .114 + q.vy * h], [q.x - q.wx * .114 + q.vx * h, q.y - q.wy * .114 + q.vy * h]);
+        white(c, S, pts);
+      } }
+  ];
+
+  /* the hook render.js is patched to call from body(): draws the current card's version, fading as it curls up */
+  let current = null;
+  window.__shorts = function (c, p, near, S, e) {
+    if (!current || !current.draw) return;
+    const a = 1 - smooth(p[BALL] / 0.6);
+    if (a <= 0.01) return;
+    c.save(); c.globalAlpha = a; c.fillStyle = BLACK; current.draw(c, p, near, S, e); c.restore();
+  };
+
+  function load(src) { return fetch(ROOT + src).then(function (r) { if (!r.ok) throw new Error(src + ": " + r.status); return r.text(); }); }
+  function run(code) { const s = document.createElement("script"); s.textContent = code; document.head.appendChild(s); }
+
+  Promise.all([load("js/rules.js"), load("js/levels.js"), load("js/render.js")]).then(function (src) {
+    let r = src[2];
+    const hooks = [
+      ["limbs(0.132, farArm, farLeg);\n", "window.__shorts(c, p, 0, S, e);\n"],
+      ["limbs(0.132, nearLeg);\n", "window.__shorts(c, p, 1, S, e);\n"]
+    ];
+    hooks.forEach(function (h) {
+      if (r.split(h[0]).length !== 2) throw new Error("render.js's body() changed: can't find \"" + h[0].trim() + "\" to hook the shorts in");
+      r = r.replace(h[0], h[0] + "        " + h[1]);
+    });
+    run(src[0]); run(src[1]); run(r);
+    start();
+  }).catch(function (err) { document.getElementById("err").textContent = String(err && err.message || err) + "\n(serve the repo over http: python3 -m http.server)"; });
+
+  function start() {
+    const R = RULES, now = function () { return performance.now() / 1000; };
+    const STAND_MAP = { name: "stand", map: ["####", "#SC#", "####"] };
+    /* the course: a bump into the wall, then dashes, a plant, a dive through a wall, a leap, a skid and the win */
+    const COURSE = { name: "course", map: ["########", "#......#", "#S.#...#", "#......#", "#.#...C#", "########"], seq: "LRDLDRUURD" };
+    /* running: sprint and skid along the floor, leap to the ceiling, run along it upside down to the chest */
+    const RUN = { name: "run", map: ["############", "#C.........#", "#S.........#", "############"], seq: "RUL", W: 12, H: 4 }, RUN_CS = 140;
+    const LS = R.compile(STAND_MAP), LC = R.compile(COURSE), LR = R.compile(RUN);
+    const grid = document.getElementById("grid"), views = [];
+    VERSIONS.forEach(function (ver, n) {
+      const card = document.createElement("section"); card.className = "card";
+      card.innerHTML = "<h2><b>" + ver.id + "</b>" + ver.name + "</h2><p>" + ver.note + "</p>" +
+        '<div class="views"><figure><div class="box"><canvas></canvas></div><figcaption>standing, close up</figcaption></figure>' +
+        '<figure><div class="box cam"><canvas></canvas></div><figcaption>running, close up</figcaption></figure>' +
+        '<figure><div class="box"><canvas></canvas></div><figcaption>the course, about game size</figcaption></figure></div>';
+      grid.appendChild(card);
+      const cvs = card.querySelectorAll("canvas");
+      /* the running view: the whole corridor at RUN_CS px a cell, slid under its box so the stickman stays centred */
+      cvs[1].style.width = RUN.W * RUN_CS + "px"; cvs[1].style.height = (RUN.H + 1) * RUN_CS + "px";
+      const S = RENDER.create(cvs[0], { maxCell: 400, seed: 7 }), Rv = RENDER.create(cvs[1], { maxCell: 400, seed: 7 }), C = RENDER.create(cvs[2], { maxCell: 64, seed: 7 });
+      S.shakeOn = Rv.shakeOn = C.shakeOn = false;
+      views.push({ ver: ver, S: S, run: { V: Rv, L: LR, seq: RUN.seq, st: null, i: 0, wait: 0 }, course: { V: C, L: LC, seq: COURSE.seq, st: null, i: 0, wait: 0 }, cam: cvs[1] });
+    });
+    const reset = function (q) { q.st = R.newState(q.L); q.i = 0; q.wait = 0.9; q.V.setLevel(q.L, q.st); };
+    const layout = function () {
+      views.forEach(function (v) {
+        /* standing: zoomed in round the start cell (1, 1) of the 4 x 3 map, the maze running off the canvas */
+        v.S.resize(); const cs = Math.round(v.S.h * 0.62);
+        v.S.setArea({ x: 0, y: 0, w: 4 * cs, h: 3 * cs });
+        /* then slide the maze so the stickman (feet at f, ~.74 of a cell tall) sits in the middle */
+        const f = v.S.figAt();
+        if (f) v.S.setArea({ x: v.S.w / 2 - f.dx, y: v.S.h / 2 - f.dy + 0.37 * cs * f.m, w: 4 * cs, h: 3 * cs });
+        v.run.V.resize(); v.run.V.setArea({ x: 0, y: RUN_CS / 2, w: RUN.W * RUN_CS, h: RUN.H * RUN_CS });
+        v.course.V.resize(); v.course.V.setArea({ x: 4, y: 4, w: v.course.V.w - 8, h: v.course.V.h - 8 });
+      });
+    };
+    views.forEach(function (v) { v.S.setLevel(LS, R.newState(LS)); reset(v.run); reset(v.course); });
+    layout(); addEventListener("resize", layout);
+
+    let speed = 1, paused = false, last = now(), t = 0;
+    document.querySelectorAll("[data-speed]").forEach(function (b) {
+      b.onclick = function () { speed = +b.dataset.speed; document.querySelectorAll("[data-speed]").forEach(function (o) { o.setAttribute("aria-pressed", o === b); }); };
+    });
+    const pb = document.getElementById("pause");
+    pb.onclick = function () { paused = !paused; pb.setAttribute("aria-pressed", paused); };
+    document.getElementById("restart").onclick = function () { views.forEach(function (v) { reset(v.run); reset(v.course); }); };
+    const drive = function (q, dt) {
+      if (q.V.busy()) return;
+      q.wait -= dt;
+      if (q.wait > 0) return;
+      if (q.st.won || q.st.dead || q.i >= q.seq.length) { reset(q); return; }
+      const d = R.DN.indexOf(q.seq[q.i++]), s1 = R.clone(q.st), ev = R.move(q.L, s1, d);
+      if (ev) { q.V.play(q.st, ev, s1); q.st = s1; } else q.V.bump(d);
+      q.wait = s1.won || s1.dead ? 1.8 : 0.5;
+    };
+    /* every card gets the same dt, so they all play in step */
+    const tick = function () {
+      requestAnimationFrame(tick);
+      const n = now(); let dt = Math.min(0.05, n - last) * speed; last = n;
+      if (paused) dt = 0;
+      t += dt;
+      views.forEach(function (v) {
+        current = v.ver;
+        drive(v.run, dt); drive(v.course, dt);
+        v.S.frame(dt, t); v.run.V.frame(dt, t); v.course.V.frame(dt, t);
+        /* the running view's camera: keep the stickman in the middle of its box */
+        const f = v.run.V.figAt(), box = v.cam.parentNode;
+        if (f) {
+          const k = 0.37 * RUN_CS * f.m, x = Math.max(box.clientWidth - v.cam.clientWidth, Math.min(0, box.clientWidth / 2 - f.dx - Math.cos(f.th) * k));
+          const y = Math.max(box.clientHeight - v.cam.clientHeight, Math.min(0, box.clientHeight / 2 - f.dy - Math.sin(f.th) * k));
+          v.cam.style.transform = "translate(" + x + "px," + y + "px)";
+        }
+      });
+      current = null;
+    };
+    requestAnimationFrame(tick);
+  }
+})();
+</script>
+</body>
+</html>

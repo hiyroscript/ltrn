@@ -79,8 +79,8 @@ const RENDER = (function () {
   const wrapPi = function (a) { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
 
   /* ---------------- the stickman ----------------
-     Ported from hiyroscript/shkr (js/render.js, "the stickman") without the scarf: the same proportions, solid black
-     silhouette, stroke weights, head with its 1px light rim, two-bone IK (knees forward, elbows back), pose channels,
+     Ported from hiyroscript/shkr (js/render.js, "the stickman") without the scarf: the same proportions, silhouette
+     (here white with a thin dark outline), stroke weights, two-bone IK (knees forward, elbows back), pose channels,
      offset blending, springs and the curled-up ball. It is seen in profile, facing along the wall it stands on.
      View-only: it reads the view's segments, the fig and the frame time and never writes RULES state, so the game, the
      home demo and the cards' previews play the same moves every time. Units are shkr's world units (the runner is 1.7
@@ -141,8 +141,10 @@ const RENDER = (function () {
     win: { hops: [.1, .4, .9, .62, .3, .34, 1.02, .26, .2], crouch: .35, sq: .6 },  /* hops: start, length, height (units) */
     hit: { t: .06 }                       /* the hit pose held for a frame or two as the death burst goes off */
   };
-  const RIM = "rgba(255,255,255,0.22)";   /* shkr's light rim on the head */
-  const FIG = "#000";                     /* shkr's runner is pure black (its body and the ball) */
+  const FIG = "#FFFFFF";                  /* the runner is pure white (its body and the ball) */
+  const INK = "#1d232b";                  /* its thin dark outline (so it stands out on the light grey walls), the ball's quills */
+  /* the outline's width on each side of a stroke (units), from S (css px per unit): thin, but never under ~.75px */
+  function edgeW(S) { return Math.max(0.75 / S, 0.03); }
   /* pose channels: joint targets (hip, neck, head, feet, hands), rotation about mid-torso, knee/elbow bend side,
      ball morph (0 runner .. 1 ball) and vertical stretch */
   const NP = 19, HIP = 0, NECK = 2, HEAD = 4, F1 = 6, F2 = 8, H1 = 10, H2 = 12, ROT = 14, KD = 15, ED = 16, BALL = 17, STR = 18;
@@ -229,12 +231,12 @@ const RENDER = (function () {
     const a = Math.atan2(dy, dx), co = (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), k = Math.acos(Math.max(-1, Math.min(1, co))) * dir;
     c.moveTo(ax, ay); c.lineTo(ax + Math.cos(a + k) * l1, ay + Math.sin(a + k) * l1); c.lineTo(ax + dx, ay + dy);
   }
-  /* the curled-up stickman: solid black ball with the head's light rim, three quills that turn with the spin, a glint
-     that doesn't, and (full motion only) a fading trail behind it. ta = direction of travel (rad), < -2 none.
-     px = css px per unit (for the 1px rim) */
+  /* the curled-up stickman: solid white ball with the figure's thin dark outline, three dark quills that turn with the
+     spin, a dark glint that doesn't, and (full motion only) a fading trail behind it. ta = direction of travel (rad),
+     < -2 none. px = css px per unit (for the outline) */
   function ballShape(c, cx, cy, Rb, m, rot, ta, px) {
     if (!RM && m > .5 && ta > -2) {
-      c.strokeStyle = FIG; c.lineCap = "round";
+      c.strokeStyle = INK; c.lineCap = "round";
       const bx = Math.cos(ta), by = Math.sin(ta);
       for (let i = 1; i <= 3; i++) {
         c.beginPath(); c.arc(cx - i * .11 * bx, cy - i * .11 * by, Rb * (1 - i * .06), ta + Math.PI * .6, ta + Math.PI * 1.4);
@@ -242,8 +244,12 @@ const RENDER = (function () {
       }
       c.globalAlpha = 1;
     }
+    /* the outline: a dark disc a little larger, the white ball over it (the outline grows in with the ball) */
+    c.globalAlpha = Math.min(1, m * 2);
+    c.beginPath(); c.arc(cx, cy, Rb + Math.min(edgeW(px), Rb * .25), 0, TAU); c.fillStyle = INK; c.fill();
+    c.globalAlpha = 1;
     c.beginPath(); c.arc(cx, cy, Rb, 0, TAU); c.fillStyle = FIG; c.fill();
-    c.globalAlpha = m; c.lineWidth = 1 / px; c.strokeStyle = RIM; c.stroke();
+    c.globalAlpha = m; c.strokeStyle = INK;
     c.beginPath();
     for (let i = 0; i < 3; i++) {
       const a = rot + i * T3;
@@ -1385,8 +1391,8 @@ const RENDER = (function () {
 
     /* ---------- the stickman, drawn ----------
        In its own frame: x along its facing (hx mirrors it, and squeezes it edge-on while it turns round), y up from the
-       wall it stands on, in units of ANIM.size cells. Drawn once, solid black, over floor and walls alike: the grey
-       Practice Ground walls (see MAZE) need no light edge round it.
+       wall it stands on, in units of ANIM.size cells. Drawn once, white with a thin dark outline, over floor and walls
+       alike: the outline keeps it clear of the light grey Practice Ground walls and floor (see MAZE).
        The walls are tall (see buildCache), and it stands halfway down them (STAND), not on their top edges: it is
        drawn moved towards the walls' vanishing point to that depth (and scaled to it), so its feet are on the middle
        of the face it stands on, with a soft contact shadow under them while they are on a wall (A.gnd). Where that
@@ -1401,18 +1407,26 @@ const RENDER = (function () {
       const hx = p[HIP], hy = p[HIP + 1], nx = p[NECK], ny = p[NECK + 1], mx = (hx + nx) / 2, my = (hy + ny) / 2;
       c.save();
       if (p[ROT]) { c.translate(mx, my); c.rotate(p[ROT]); c.translate(-mx, -my); }
-      c.lineCap = "round"; c.lineJoin = "round"; c.strokeStyle = c.fillStyle = FIG;
+      c.lineCap = "round"; c.lineJoin = "round";
       if (m < 0.97) {
-        /* solid black silhouette: far arm, far leg, near leg, near arm in one path, a thicker torso, the head (with
-           its 1px light rim) */
-        const shx = nx + (hx - nx) * 0.1, shy = ny + (hy - ny) * 0.1;
-        c.beginPath();
-        ik(c, shx, shy, p[H2], p[H2 + 1], 0.3, 0.3, p[ED]); ik(c, hx, hy, p[F2], p[F2 + 1], 0.44, 0.44, p[KD]);
-        ik(c, hx, hy, p[F1], p[F1 + 1], 0.44, 0.44, p[KD]); ik(c, shx, shy, p[H1], p[H1 + 1], 0.3, 0.3, p[ED]);
-        c.lineWidth = 0.132; c.stroke();
-        c.beginPath(); c.moveTo(hx, hy); c.lineTo(nx, ny); c.lineWidth = 0.172; c.stroke();
-        c.beginPath(); c.arc(p[HEAD], p[HEAD + 1], 0.22, 0, TAU); c.fill();
-        c.globalAlpha = 1 - m; c.lineWidth = 1 / S; c.strokeStyle = RIM; c.stroke(); c.globalAlpha = 1;
+        /* white silhouette with a thin dark outline: the whole figure is drawn once in INK, each stroke a little wider
+           (e on each side), then again in white over it, far to near, so the outline runs round the figure and not
+           between its parts: far arm and far leg, the torso and near leg, the near arm, the head */
+        const shx = nx + (hx - nx) * 0.1, shy = ny + (hy - ny) * 0.1, e = edgeW(S);
+        const farArm = function () { ik(c, shx, shy, p[H2], p[H2 + 1], 0.3, 0.3, p[ED]); };
+        const farLeg = function () { ik(c, hx, hy, p[F2], p[F2 + 1], 0.44, 0.44, p[KD]); };
+        const nearLeg = function () { ik(c, hx, hy, p[F1], p[F1 + 1], 0.44, 0.44, p[KD]); };
+        const nearArm = function () { ik(c, shx, shy, p[H1], p[H1 + 1], 0.3, 0.3, p[ED]); };
+        const limbs = function (w) { c.beginPath(); for (let i = 1; i < arguments.length; i++) arguments[i](); c.lineWidth = w; c.stroke(); };
+        const torso = function (w) { c.beginPath(); c.moveTo(hx, hy); c.lineTo(nx, ny); c.lineWidth = w; c.stroke(); };
+        const head = function (r) { c.beginPath(); c.arc(p[HEAD], p[HEAD + 1], r, 0, TAU); c.fill(); };
+        c.strokeStyle = c.fillStyle = INK;
+        limbs(0.132 + 2 * e, farArm, farLeg, nearLeg, nearArm); torso(0.172 + 2 * e); head(0.22 + e);
+        c.strokeStyle = c.fillStyle = FIG;
+        limbs(0.132, farArm, farLeg);
+        torso(0.172);
+        limbs(0.132, nearLeg);
+        limbs(0.132, nearArm); head(0.22);
       }
       c.restore();
       if (m > 0.03) ballShape(c, mx, my, ANIM.ball.r * smooth((m - 0.15) / 0.7), m, p[ROT], A.key === K_DIVE ? Math.PI / 2 : -9, S);
