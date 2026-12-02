@@ -4,6 +4,10 @@
   --paper:#EDEFF2; --paper-2:#DFE4EA; --paper-3:#C8CFD8;
   --ink:#0A0A10; --ink-2:#13131C; --mute:#7A8290;
   --star:#FFC400;
+  /* CJK fallbacks (js/i18n.js languages): the platform's UI and mono faces come first, and where one has no CJK
+     glyphs these do. The :lang() rules below put the right regional font first, so Han characters get Chinese or
+     Japanese shapes. */
+  --cjk:"PingFang SC","Hiragino Sans","Apple SD Gothic Neo","Microsoft YaHei","Yu Gothic","Malgun Gothic","Noto Sans SC","Noto Sans JP","Noto Sans KR","Noto Sans CJK SC";
   --pad:clamp(16px,3.4vw,32px);
   --col:min(100%,720px);
   --top:calc(var(--pad) + env(safe-area-inset-top));
@@ -17,11 +21,15 @@
   --tone-w:1.5px;
 }
 /* system fonts only, nothing is downloaded: each platform's own UI face (San Francisco, Segoe UI, Roboto, ...) and
-   mono face (SF Mono, Consolas, Menlo, ...) */
-:root{
-  --disp:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans",sans-serif;
-  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono","Liberation Mono",monospace;
+   mono face (SF Mono, Consolas, Menlo, ...). The stacks are declared again on every element with its own lang (the
+   language list), so var(--cjk) picks that element's regional font */
+:root,[lang]{
+  --disp:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans",var(--cjk),sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono","Liberation Mono",var(--cjk),monospace;
 }
+:lang(zh){--cjk:"PingFang SC","Microsoft YaHei","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC"}
+:lang(ja){--cjk:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo","Noto Sans JP","Noto Sans CJK JP"}
+:lang(ko){--cjk:"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR","Noto Sans CJK KR"}
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;overflow:hidden;overscroll-behavior:none}
 /* behind the canvas: the maze room's wall at the canvas's edges (Practice Ground's, see MAZE in js/render.js) */
@@ -341,3 +349,45 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border:none;border-ra
   .pulse i,.pulse b,.pulse u{animation:none}
   #pop{transition:opacity .2s ease}
 }
+
+/* ---------------- languages (js/i18n.js) ---------------- */
+/* the round flag under the settings chip: hangs below it, centred on it, outside the header's flow so nothing moves; the
+   home header sits above the cards, so the part of the flag hanging over them still takes taps */
+#home header.bar{position:relative;z-index:3}
+.set-wrap{position:relative;display:inline-flex}
+.flag-btn{position:absolute;top:calc(100% + clamp(6px,1.2vh,9px));left:50%;width:clamp(20px,6vw,24px);height:clamp(20px,6vw,24px);
+  margin-left:calc(clamp(20px,6vw,24px) / -2);border-radius:50%;color:var(--ink);transition:transform .1s}
+.flag-btn:active{transform:scale(.92)}
+.flag-btn:focus-visible{border-radius:50%}
+.flag-btn svg,.flag-i svg{display:block;width:100%;height:100%}
+.flag-i{display:block;width:20px;height:20px;flex:0 0 auto}
+/* Settings: the current language (a chip with its flag) and the list it opens, under the row */
+#langRow{flex-wrap:wrap}
+.lang-cur,.lang-opt{display:inline-flex;align-items:center;gap:9px;padding:6px 14px 6px 7px}
+.lang-list{flex:1 0 100%;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.lang-opt{justify-content:flex-start}
+.lang-opt[aria-pressed=true]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.lang-opt[aria-pressed=true]:hover{opacity:.88}
+@media (max-width:560px){ .lang-list{grid-template-columns:repeat(2,minmax(0,1fr))} .lang-opt{min-width:0} }
+/* Chinese, Japanese and Korean: no tracking (the wide letter-spacing is for Latin capitals), a little more leading */
+html:is([lang|=zh],[lang=ja],[lang=ko]) :is(.tag,.chip,.legend div,.meta,.best,.card .eyebrow,.stat-row span,.card .bands,.hud-stars em,
+  #toast,#hint,#pop span,.panel-title,.title,.card h2){letter-spacing:0}
+html:is([lang|=zh],[lang=ja],[lang=ko]) .title{line-height:1.08}
+html:is([lang|=zh],[lang=ja],[lang=ko]) :is(.card h2,.panel-title){line-height:1.15}
+/* longer words (German, Russian, Polish, Portuguese...): wrap or hyphenate instead of running out of a box */
+.card h2,.card p,.card .bands,.set-row .lbl,#hint,.panel-title{overflow-wrap:break-word}
+html:not([lang=en]) :is(.card h2,.card p,.set-row .lbl span,.panel-title){hyphens:auto;-webkit-hyphens:auto}
+html:not([lang=en]) .card .acts .chip{white-space:normal;max-width:100%}
+/* the toast and a maze's result: one line where it fits, wrapping inside the screen where it doesn't */
+#toast{width:max-content;max-width:calc(100vw - 2 * var(--pad));white-space:normal;text-align:center}
+#pop{max-width:calc(100vw - 2 * var(--pad))}
+#pop span{white-space:normal;text-align:center}
+#interlude .tag{white-space:normal}
+/* the hint: as wide as its lines, up to the screen (not half of it, as left:50% alone would give) */
+#hint{width:max-content}
+/* the HUD's second row: a pill never cuts its number off; where the three don't fit in one row (a narrow phone in a
+   longer language), the stars and the minimum go to a row of their own, on the right */
+#hudFill{flex:0 0 auto}
+.hud-sub{flex-wrap:wrap;row-gap:6px}
+.hud-stars{margin-left:auto}
+.hud-stars em{white-space:nowrap}

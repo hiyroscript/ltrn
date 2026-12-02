@@ -14,6 +14,18 @@
   const pad2 = function (n) { return (n < 10 ? "0" : "") + n; };
   const now = function () { return performance.now() / 1000; };
   const esc = function (v) { return String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); };
+  /* every player-visible string comes from js/i18n.js (README: Languages); levels.js keeps its English names as data */
+  const I = window.I18N, t = I.t, tn = I.tn;
+  const lvName = function (n) { return t("level." + n + ".name"); };
+  const obName = function (o) { return t("obstacle." + o.k + ".name"); };
+  const dname = function (d) { return d === 2 ? t("inf.hard") : d === 1 ? t("inf.medium") : t("inf.easy"); };
+  /* an Infinite Light maze's name: GEN.name makes it in English from two word lists (js/gen.js); shown word by word in
+     the current language (inf.mazeName puts them in its order), with the number a rare fallback name ends in */
+  const mzName = function (name) {
+    const w = String(name).split(" "), a = "maze.a." + w[0], b = "maze.b." + w[1], has = function (k) { return Object.prototype.hasOwnProperty.call(I.STR.en, k); };
+    if (w.length < 2 || !has(a) || !has(b)) return String(name);
+    return t("inf.mazeName", { a: t(a), b: t(b) }) + (w.length > 2 ? " " + w.slice(2).join(" ") : "");
+  };
   const R = RULES, N = LEVELS.length;
   const TOUCH = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
   const RM = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -26,9 +38,10 @@
      ever }; tg[diff]: the difficulty's target as measured from its level (GEN.target), kept so it needn't be measured
      again (it is checked against the level, GEN.levelKey); pre[diff]: mazes made and not played yet, so the next visit
      starts with one ready (dropped if the level they were aimed at has changed). A save from before Infinite Light loads
-     with no runs. music: the Music slider's volume (0..1); a save from before it loads with the default. */
+     with no runs. music: the Music slider's volume (0..1); a save from before it loads with the default. lang: the
+     language the player picked (a js/i18n.js code), null until they pick one (then the browser's language is used). */
   const KEY = "lightstranslocation.v1";
-  const DEFAULTS = { music: 0.8, shake: true, cards: true, sel: 1, unlocked: 1, rec: {}, inf: { diff: 0, best: [0, 0, 0], total: [0, 0, 0] }, tg: [null, null, null], pre: [[], [], []] };
+  const DEFAULTS = { music: 0.8, shake: true, cards: true, lang: null, sel: 1, unlocked: 1, rec: {}, inf: { diff: 0, best: [0, 0, 0], total: [0, 0, 0] }, tg: [null, null, null], pre: [[], [], []] };
   let S = loadState();
   function loadState() {
     let raw = {};
@@ -38,6 +51,7 @@
     o.unlocked = Math.max(1, Math.min(N, o.unlocked | 0 || 1)); o.sel = Math.max(1, Math.min(N, o.sel | 0 || 1));
     if (typeof o.rec !== "object" || !o.rec) o.rec = {};
     o.shake = o.shake !== false; o.cards = o.cards !== false;
+    if (!I.has(o.lang)) o.lang = null;     /* not chosen yet (or a code we don't have): the browser's language is used */
     o.music = typeof o.music === "number" && isFinite(o.music) ? Math.max(0, Math.min(1, o.music)) : DEFAULTS.music;
     o.inf = infState(o.inf);
     if (!Array.isArray(o.tg) || o.tg.length !== 3) o.tg = [null, null, null];
@@ -120,7 +134,7 @@
     if (el) { void el.offsetWidth; el.classList.add("enter"); }
     if (id === "levels") paintLevels();
     if (id === "home") { paintHome(true); paintInf(true); layoutHome(); mkWant(S.inf.diff); }
-    if (id === "settings") paintSettings();
+    if (id === "settings") paintSettings(); else closeLang(false);
   }
   function panelOn() { for (const id of ["settings", "levels"]) if (document.getElementById(id).classList.contains("on")) return id; return ""; }
   $$("[data-go]").forEach(function (b) { b.addEventListener("click", function () { show(b.dataset.go); }); });
@@ -163,7 +177,7 @@
     html += '<div class="acts">';
     (o.acts || []).forEach(function (a, i) {
       html += '<button class="chip' + (a.solid ? " solid" : "") + (a.danger ? " danger" : "") + (a.hold ? " hold" : "") + '" data-act="' + i + '"' +
-        (a.hold ? ' aria-label="' + esc(a.t + ", hold") + '"><span>' + a.t + '</span><small aria-hidden="true">hold</small><i class="fill" aria-hidden="true"></i>' : ">" + a.t) + "</button>";
+        (a.hold ? ' aria-label="' + esc(t("card.holdAria", { name: a.t })) + '"><span>' + a.t + '</span><small aria-hidden="true">' + esc(t("card.hold")) + '</small><i class="fill" aria-hidden="true"></i>' : ">" + a.t) + "</button>";
     });
     html += "</div>";
     cardEl.innerHTML = html; cardEl.className = "card arming" + (o.cls ? " " + o.cls : ""); cardActs = o.acts || []; overlay.classList.add("on"); G.cardUp = true;
@@ -193,25 +207,49 @@
   ["pointerup", "pointercancel"].forEach(function (k) { window.addEventListener(k, function (e) { holdEnd("p" + e.pointerId); }, true); });
 
   /* ---------------- home ---------------- */
+  /* a title, letter by letter: each word kept whole (no-wrap), except Chinese and Japanese, which can break anywhere,
+     and a hyphenated word, which may break after its hyphens. A katakana word (\u30a4\u30f3\u30d5\u30a3\u30cb\u30c3\u30c8\u30fb\u30e9\u30a4\u30c8) is kept whole
+     too, breaking only after its \u30fb (one letter per span would otherwise let it break anywhere, even before a small \u30c3) */
+  const HAN = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/, KANA = /^[\u30a0-\u30ff]+$/;
   function setLetters(el, text) {
-    el.innerHTML = "";
+    el.innerHTML = ""; el.style.fontSize = ""; el.style.maxWidth = "";
     text.split(" ").forEach(function (word, wi, arr) {
-      const w = document.createElement("span"); w.style.whiteSpace = "nowrap"; w.style.animation = "none";
-      Array.from(word).forEach(function (ch, i) { const s = document.createElement("span"); s.textContent = ch; s.style.animationDelay = (wi * 0.12 + i * 0.03) + "s"; w.appendChild(s); });
-      el.appendChild(w);
+      let i = 0;
+      word.replace(/[-\u30fb]/g, "$&\u0000").split("\u0000").forEach(function (part) {
+        const cjk = HAN.test(part) && !KANA.test(part);
+        const w = document.createElement("span"); w.style.whiteSpace = cjk ? "normal" : "nowrap"; w.style.animation = "none";
+        Array.from(part).forEach(function (ch) { const s = document.createElement("span"); s.textContent = ch; s.style.animationDelay = (wi * 0.12 + i++ * 0.03) + "s"; w.appendChild(s); });
+        el.appendChild(w);
+      });
       if (wi < arr.length - 1) el.appendChild(document.createTextNode(" "));
     });
+    fitTitle(el);
+  }
+  /* a word longer than the title's 13ch (a long German compound) may use the whole card, and if it is longer than
+     that too, the title shrinks until it fits. (13ch scales with the font, so shrinking alone would never help.)
+     Chinese and Japanese parts can break anywhere, so only no-wrap words count. English titles never get here. */
+  function fitTitle(el) {
+    if (!el) { fitTitle($("#title")); fitTitle($("#infTitle")); fitTitle($("#ilTitle")); return; }
+    el.style.fontSize = ""; el.style.maxWidth = "";
+    const box = el.closest(".hcard") || el.parentElement, col = box.clientWidth;
+    if (!el.clientWidth || !col) return;
+    let max = 0;
+    for (const c of el.children) if (c.style.whiteSpace === "nowrap") max = Math.max(max, c.getBoundingClientRect().width);
+    if (max <= el.clientWidth + 0.5) return;
+    el.style.maxWidth = "100%";
+    if (max > col) el.style.fontSize = Math.floor(parseFloat(getComputedStyle(el).fontSize) * col / max * 0.97) + "px";
   }
   function paintHome(retitle) {
     const n = S.sel, locked = n > S.unlocked, r = S.rec[n] || { d: false, s: 0, b: 0, t: 0 };
-    $("#lvTag").textContent = "level " + pad2(n) + (locked ? "  ·  locked" : "");
-    if (retitle) setLetters($("#title"), LEVELS[n - 1].name);
+    $("#lvTag").textContent = t("game.level", { n: pad2(n) }) + (locked ? "  ·  " + t("home.locked") : "");
+    if (retitle) setLetters($("#title"), lvName(n));
     $("#title").style.opacity = locked ? 0.28 : 1;
     $("#homeStars").innerHTML = locked ? "" : starsHTML(r.d ? r.s : 0).replace(/^<div class="stars">|<\/div>$/g, "");
     $("#homeStars").style.visibility = locked ? "hidden" : "visible";
     $("#startOrb").classList.toggle("locked", locked);
-    $("#startOrb").setAttribute("aria-label", locked ? "Locked" : "Play level " + n);
-    $("#startLbl").textContent = locked ? "locked" : r.d ? "replay  ·  best " + r.b + " filled" : r.t ? "play  ·  attempt " + (r.t + 1) : "play";
+    $("#startOrb").setAttribute("aria-label", locked ? t("aria.locked") : t("aria.playLevel", { n: n }));
+    $("#startLbl").textContent = locked ? t("home.locked") : r.d ? t("common.replay") + "  ·  " + t("home.best", { n: r.b })
+      : r.t ? t("home.play") + "  ·  " + t("game.try", { n: r.t + 1 }) : t("home.play");
     $("#prevBtn").disabled = n <= 1; $("#nextBtn").disabled = n >= N;
     let done = 0; for (let i = 1; i <= N; i++) if (S.rec[i] && S.rec[i].d) done++;
     $("#railFill").style.width = (done / N * 100) + "%";
@@ -225,13 +263,13 @@
   $("#nextBtn").addEventListener("click", function () { browse(1); });
 
   /* Infinite Light's card: the title, the best run at the slider's difficulty, its orb and the slider */
-  const DNAME = ["easy", "medium", "hard"];
   function paintInf(retitle) {
     const d = S.inf.diff, b = S.inf.best[d];
-    if (retitle) setLetters($("#infTitle"), "Infinite Light");
-    $("#infBest").innerHTML = b ? "best &nbsp;·&nbsp; <b>" + b + "</b> " + (b === 1 ? "maze" : "mazes") : "no runs yet";
-    $("#diffLbl").textContent = DNAME[d];
-    $("#infOrb").setAttribute("aria-label", "Play Infinite Light, " + DNAME[d]);
+    if (retitle) setLetters($("#infTitle"), t("inf.title"));
+    /* one span: .best is a flex box, which would drop the spaces round the <b> */
+    $("#infBest").innerHTML = "<span>" + (b ? esc(t("inf.best")) + " &nbsp;·&nbsp; " + tn("inf.mazes", b, { n: "<b>" + b + "</b>" }) : esc(t("inf.none"))) + "</span>";
+    $("#diffLbl").textContent = dname(d);
+    $("#infOrb").setAttribute("aria-label", t("inf.aria.play", { name: dname(d) }));
   }
 
   /* ---------------- the difficulty slider ----------------
@@ -304,7 +342,7 @@
       svg.style.transform = "rotate(" + fx(rot) + "deg) scale(" + fx(1 + sq * 0.14) + "," + fx(1 - sq * 0.14) + ")";
       dots.forEach(function (d, i) { d.classList.toggle("on", p >= i / 2 - 0.01); });
     }
-    function aria() { el.setAttribute("aria-valuenow", v); el.setAttribute("aria-valuetext", DNAME[v]); }
+    function aria() { el.setAttribute("aria-valuenow", v); el.setAttribute("aria-valuetext", dname(v)); }
     function tick() {
       const t = now(), dt = Math.min(0.05, t - last); last = t; raf = 0;
       if (!drag) {
@@ -360,7 +398,7 @@
       set(nv, true);
     });
     aria(); paint();
-    return { set: set, value: function () { return v; } };
+    return { set: set, value: function () { return v; }, aria: aria };
   })();
 
   /* the demo behind the home card: a strip of maze along the bottom where the stickman runs a loop of moves, played
@@ -539,13 +577,13 @@
     for (let i = 1; i <= N; i++) {
       const r = S.rec[i], st = i > S.unlocked ? "locked" : i === S.sel ? "next" : r && r.d ? "done" : "";
       const ob = obstacleOf(i);
-      html += '<button class="cell ' + st + '"' + (st === "locked" ? " disabled" : "") + ' data-lv="' + i + '" aria-label="Level ' + i + (ob ? ", new: " + esc(ob.name) : "") + '">' + pad2(i) +
+      html += '<button class="cell ' + st + '"' + (st === "locked" ? " disabled" : "") + ' data-lv="' + i + '" aria-label="' + esc(ob ? t("levels.cellNew", { n: i, name: obName(ob) }) : t("levels.cell", { n: i })) + '">' + pad2(i) +
         (i <= S.unlocked ? starsHTML(r && r.d ? r.s : 0) : "") + (ob ? '<s class="new-ob" style="background:' + ob.col + '"></s>' : "") + "</button>";
     }
     $("#lvGrid").innerHTML = html;
     $("#legend").innerHTML = OBSTACLES.map(function (o) {
       const seen = o.lv <= S.unlocked;
-      return '<div class="' + (seen ? "" : "locked") + '"><s style="background:' + o.col + '"></s><span>' + pad2(o.lv) + " · " + (seen ? esc(o.name) : "???") + "</span></div>";
+      return '<div class="' + (seen ? "" : "locked") + '"><s style="background:' + o.col + '"></s><span>' + pad2(o.lv) + " · " + (seen ? esc(obName(o)) : "???") + "</span></div>";
     }).join("");
   }
   $("#lvGrid").addEventListener("click", function (e) {
@@ -568,10 +606,80 @@
   $("#shakeSw").addEventListener("click", function () { S.shake = !S.shake; view.shakeOn = S.shake; paintSettings(); saveState(); });
   $("#cardSw").addEventListener("click", function () { S.cards = !S.cards; paintSettings(); saveState(); });
   $("#resetBtn").addEventListener("click", function () {
-    showCard({ eyebrow: "settings", title: "Reset everything?", body: "All unlocks, stars, best counts and attempts will be cleared, and Infinite Light's best runs and maze counts.",
-      acts: [{ t: "reset", danger: true, fn: function () { S = loadState(); S.rec = {}; S.unlocked = 1; S.sel = 1; S.inf = infState(null); saveState(); hideCard(); paintSettings(); slider.set(0, false); } },
-        { t: "cancel", fn: hideCard }] });
+    /* only progress: the settings, the language among them, stay (loadState reads them back) */
+    showCard({ eyebrow: esc(t("home.settings")), title: esc(t("card.reset.title")), body: esc(t("card.reset.body")),
+      acts: [{ t: esc(t("settings.reset.btn")), danger: true, fn: function () { S = loadState(); S.rec = {}; S.unlocked = 1; S.sel = 1; S.inf = infState(null); saveState(); hideCard(); paintSettings(); slider.set(0, false); } },
+        { t: esc(t("common.cancel")), fn: hideCard }] });
   });
+
+  /* ---------------- language ----------------
+     S.lang is the player's choice (null until they make one: then the browser's language, else English). Settings has
+     it as its first row: a chip with the current flag and name that opens the list of all of them; the home screen has
+     the round flag under the settings chip, which opens Settings with the list open. Choosing applies at once. */
+  const AUTO_LANG = I.detect(navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ""]);
+  const langBtn = $("#langBtn"), langList = $("#langList"), homeFlag = $("#homeFlag");
+  langList.innerHTML = I.LANGS.map(function (l) {
+    return '<button class="chip lang-opt" data-lang="' + l.code + '" lang="' + l.html + '" aria-pressed="false"><span class="flag-i" aria-hidden="true">' + I.flagSVG(l.code) + "</span><span>" + esc(l.name) + "</span></button>";
+  }).join("");
+  const langOpts = $$(".lang-opt", langList);
+  function langOpen() { return !langList.classList.contains("hide"); }
+  function openLang(focus) {
+    langList.classList.remove("hide"); langBtn.setAttribute("aria-expanded", "true");
+    if (focus) (langList.querySelector('[aria-pressed="true"]') || langOpts[0]).focus();
+  }
+  function closeLang(focus) {
+    if (!langOpen()) return;
+    langList.classList.add("hide"); langBtn.setAttribute("aria-expanded", "false");
+    if (focus) langBtn.focus();
+  }
+  /* a keyboard press on the chip (a click with detail 0) also moves the focus into the list */
+  langBtn.addEventListener("click", function (e) { if (langOpen()) closeLang(false); else openLang(e.detail === 0); });
+  langList.addEventListener("click", function (e) {
+    const b = e.target.closest("[data-lang]"); if (!b) return;
+    S.lang = b.dataset.lang; saveState(); applyLang(); closeLang(true);
+  });
+  /* arrows move between the languages (wrapping), Home / End jump to the ends; Enter or Space picks (native button) */
+  langList.addEventListener("keydown", function (e) {
+    const i = langOpts.indexOf(document.activeElement); if (i < 0) return;
+    const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+    let j = -1;
+    if (d) j = (i + d + langOpts.length) % langOpts.length; else if (e.key === "Home") j = 0; else if (e.key === "End") j = langOpts.length - 1;
+    if (j >= 0) { e.preventDefault(); langOpts[j].focus(); }
+  });
+  homeFlag.addEventListener("click", function () {
+    show("settings"); $("#settings .panel-body").scrollTop = 0; openLang(true);
+  });
+  /* the flags and the current language's name, wherever they show */
+  function paintLang() {
+    const L = I.info(), label = t("home.flag", { name: L.name });
+    homeFlag.innerHTML = I.flagSVG(L.code); homeFlag.setAttribute("aria-label", label);
+    $("#langBtnFlag").innerHTML = I.flagSVG(L.code);
+    const nm = $("#langBtnName"); nm.textContent = L.name; nm.setAttribute("lang", L.html);
+    langBtn.setAttribute("aria-label", label);
+    langOpts.forEach(function (b) {
+      const on = b.dataset.lang === L.code;
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      if (on) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+    });
+  }
+  /* switch every string on the page to S.lang (or the browser's language): the marked-up text and labels in
+     index.html, then everything the game writes itself */
+  function applyLang() {
+    I.setLang(S.lang || AUTO_LANG);
+    const L = I.info();
+    document.documentElement.lang = L.html;
+    $$("[data-i18n]").forEach(function (el) { el.textContent = t(el.dataset.i18n); });
+    $$("[data-i18n-aria]").forEach(function (el) { el.setAttribute("aria-label", t(el.dataset.i18nAria)); });
+    /* the canvas text (the chest's gem count) in the language's fonts */
+    const cs = getComputedStyle(document.documentElement);
+    RENDER.setFont(cs.getPropertyValue("--mono").trim() || "monospace", cs.getPropertyValue("--disp").trim() || "sans-serif");
+    paintLang();
+    paintHome(true); paintInf(true); slider.aria();
+    if ($("#levels").classList.contains("on")) paintLevels();
+    if (G.L && $("#hud").classList.contains("on")) paintHud();
+    if (G.hintOn) hint(true);
+    if (G.inf && ilEl.classList.contains("on")) interlude(ilEl.classList.contains("wait") ? "wait" : "show");
+  }
 
   /* ---------------- HUD ---------------- */
   const toastEl = $("#toast"), hintEl = $("#hint");
@@ -585,15 +693,17 @@
   }
   function hint(on) {
     G.hintOn = !!on;
-    if (on) hintEl.innerHTML = TOUCH ? "<b>swipe</b> to dash until you hit a wall<br><b>swipe into a wall</b> to dive through it"
-      : "<b>arrows / wasd</b> to dash until you hit a wall<br><b>into a wall</b> to dive through it · <b>r</b> restart";
+    const b = function (id) { return "<b>" + esc(t(id)) + "</b>"; };
+    if (on) hintEl.innerHTML = TOUCH ? t("hint.dash", { k: b("hint.swipe") }) + "<br>" + t("hint.dive", { k: b("hint.swipeWall") })
+      : t("hint.dash", { k: b("hint.keys") }) + "<br>" + t("hint.dive", { k: b("hint.intoWall") }) + " · " + t("hint.restart", { k: "<b>r</b>" });
     hintEl.classList.toggle("off", !on);
   }
   function paintHud() {
     const def = curDef();
-    $("#hudLevel").innerHTML = G.inf ? "infinite · " + DNAME[G.inf.diff] + " &nbsp;·&nbsp; maze <b>" + pad2(G.inf.n) + '</b><span class="nm"> &nbsp;·&nbsp; ' + esc(def.name) + "</span>"
-      : "level <b>" + pad2(G.n) + "</b> &nbsp;·&nbsp; " + esc(def.name);
-    $("#hudTry").innerHTML = "attempt <b>" + G.tryN + "</b>";
+    $("#hudLevel").innerHTML = G.inf ? esc(t("inf.hud", { name: dname(G.inf.diff) })) + " &nbsp;·&nbsp; " + t("inf.maze", { n: "<b>" + pad2(G.inf.n) + "</b>" }) +
+        '<span class="nm"> &nbsp;·&nbsp; ' + esc(mzName(def.name)) + "</span>"
+      : t("game.level", { n: "<b>" + pad2(G.n) + "</b>" }) + " &nbsp;·&nbsp; " + esc(lvName(G.n));
+    $("#hudTry").innerHTML = t("game.try", { n: "<b>" + G.tryN + "</b>" });
     paintFill(true);
   }
   let shownUsed = -1;
@@ -602,14 +712,15 @@
     if (used === shownUsed && !force) return;
     shownUsed = used;
     const def = curDef(), s = R.starsFor(def.par, used);
-    $("#hudFill").innerHTML = "filled <b>" + used + "</b>";
-    $("#hudStars").innerHTML = starsHTML(s) + "<em>min <b>" + def.par + "</b></em>";
+    $("#hudFill").innerHTML = t("hud.filled", { n: "<b>" + used + "</b>" });
+    $("#hudStars").innerHTML = starsHTML(s) + "<em>" + t("hud.min", { n: "<b>" + def.par + "</b>" }) + "</em>";
   }
   function countUsed(st) { let n = 0; for (let i = 0; i < st.trail.length; i++) n += R.popcount(st.trail[i]); return n; }
   function layoutGame() {
     const top = $("#hud .hud-sub").getBoundingClientRect().bottom + 12;
     const W = window.innerWidth, H = window.innerHeight, pad = Math.max(12, Math.min(32, W * 0.034));
-    const bot = (G.hintOn ? 74 : 24) + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("env(safe-area-inset-bottom)")) || 0);
+    /* the hint's own height: it can take more lines in a longer language */
+    const bot = (G.hintOn ? Math.max(74, hintEl.offsetHeight + 30) : 24) + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("env(safe-area-inset-bottom)")) || 0);
     view.setArea({ x: pad, y: top, w: W - pad * 2, h: Math.max(80, H - top - bot) });
   }
   $("#pauseBtn").addEventListener("click", function (e) { e.stopPropagation(); pauseGame(); });
@@ -638,8 +749,9 @@
   }
   /* the new obstacle card: a looping preview of it in a tiny maze, played by the real rules */
   function obstacleCard(ob) {
-    showCard({ cls: "wide", pv: esc(ob.name + " in the game"), eyebrow: "new obstacle", title: esc(ob.name), accent: ob.col, body: esc(ob.body),
-      acts: [{ t: "understood", solid: true, fn: function () { hideCard(true); G.mode = "play"; } }],
+    showCard({ cls: "wide", pv: esc(t("card.obstacle.pv", { name: obName(ob) })), eyebrow: esc(t("card.obstacle.eyebrow")), title: esc(obName(ob)), accent: ob.col,
+      body: esc(t("obstacle." + ob.k + ".body")),
+      acts: [{ t: esc(t("common.understood")), solid: true, fn: function () { hideCard(true); G.mode = "play"; } }],
       open: function (el) { return preview($("canvas", el), DEMOS[ob.k]); } });
   }
   function preview(cvs, D) {
@@ -685,12 +797,12 @@
     /* nothing left to do? (every swipe is a no-op) */
     let any = false;
     for (let d = 0; d < 4 && !any; d++) { const s1 = R.clone(st); if (R.move(G.L, s1, d)) any = true; }
-    if (!any) { G.ending = "stuck"; toast("stuck: no move left", true, 1300); setTimeout(function () { if (G.ending === "stuck" && G.mode === "play") beginRun(false); }, 1300); return; }
+    if (!any) { G.ending = "stuck"; toast(t("toast.stuck"), true, 1300); setTimeout(function () { if (G.ending === "stuck" && G.mode === "play") beginRun(false); }, 1300); return; }
     if (G.queue !== null) { const q = G.queue; G.queue = null; tryMove(q); }
   }
   function died(why) {
     G.ending = "dead"; G.queue = null;
-    toast(R.DEATH[why] || "Run over.", true, 1200);
+    toast(R.DEATH[why] ? t("death." + why) : t("death.over"), true, 1200);
     setTimeout(function () { if (G.ending === "dead" && G.mode === "play") beginRun(false); }, 1250);
   }
   function win() {
@@ -704,13 +816,13 @@
     setTimeout(function () {
       if (G.mode !== "won" || G.n !== n) return;
       const acts = [];
-      if (n < N) acts.push({ t: "next level", solid: true, fn: function () { hideCard(); S.sel = n + 1; saveState(); startLevel(n + 1, true); } });
-      acts.push({ t: "replay", solid: n >= N, fn: function () { hideCard(); startLevel(n, false); } });
-      acts.push({ t: "home", hold: true, fn: function () { hideCard(); if (n < N) S.sel = n + 1; saveState(); goHome(); } });
-      const stats = [[used, "filled"], [def.par, "minimum"], [G.tryN, G.tryN === 1 ? "attempt" : "attempts"]];
-      const note = stars === 4 ? "As few cells as it can be done in." : "Rainbow at " + bands.rainbow + " · three stars at " + bands.three + " or fewer · two at " + bands.two + ".";
-      showCard({ arm: CARD_ARM_AUTO, eyebrow: "level " + pad2(n) + " cleared" + (n === N ? " · the last one" : ""), title: esc(def.name), stars: stars,
-        stats: stats, after: '<div class="bands">' + esc(note) + (!first && prevBest && used < prevBest ? "<br>new best: " + used + " (was " + prevBest + ")" : "") + "</div>", acts: acts });
+      if (n < N) acts.push({ t: esc(t("card.win.next")), solid: true, fn: function () { hideCard(); S.sel = n + 1; saveState(); startLevel(n + 1, true); } });
+      acts.push({ t: esc(t("common.replay")), solid: n >= N, fn: function () { hideCard(); startLevel(n, false); } });
+      acts.push({ t: esc(t("card.win.home")), hold: true, fn: function () { hideCard(); if (n < N) S.sel = n + 1; saveState(); goHome(); } });
+      const stats = [[used, esc(t("stat.filled"))], [def.par, esc(t("stat.min"))], [G.tryN, esc(tn("stat.tries", G.tryN))]];
+      const note = stars === 4 ? t("card.win.par") : t("card.win.bands", { a: bands.rainbow, b: bands.three, c: bands.two });
+      showCard({ arm: CARD_ARM_AUTO, eyebrow: esc(t("card.win.eyebrow", { n: pad2(n) }) + (n === N ? " · " + t("card.win.last") : "")), title: esc(lvName(n)), stars: stars,
+        stats: stats, after: '<div class="bands">' + esc(note) + (!first && prevBest && used < prevBest ? "<br>" + esc(t("card.win.newBest", { n: used, old: prevBest })) : "") + "</div>", acts: acts });
       /* the level's track plays on under the card, a little lower (whatever comes next lifts it again) */
       MUSIC.duck(true);
     }, 900);
@@ -768,8 +880,8 @@
     const run = G.inf;
     ilEl.classList.remove("out");
     ilEl.classList.toggle("wait", what === "wait");
-    if (what === "show") { $("#ilTag").textContent = "maze " + pad2(run.n) + "  ·  " + DNAME[run.diff]; setLetters($("#ilTitle"), run.def.name); }
-    else { $("#ilTag").textContent = "maze " + pad2(run.n + 1) + "  ·  " + DNAME[run.diff]; $("#ilTitle").innerHTML = ""; paintWait(); }
+    if (what === "show") { $("#ilTag").textContent = t("inf.maze", { n: pad2(run.n) }) + "  ·  " + dname(run.diff); setLetters($("#ilTitle"), mzName(run.def.name)); }
+    else { $("#ilTag").textContent = t("inf.maze", { n: pad2(run.n + 1) }) + "  ·  " + dname(run.diff); $("#ilTitle").innerHTML = ""; paintWait(); }
     if (!ilEl.classList.contains("on")) { ilEl.classList.add("on"); }
   }
   /* while it waits, the run can be ended (the chip, or Esc) */
@@ -783,14 +895,15 @@
   $("#ilQuit").addEventListener("click", quitWaiting);
   function paintWait() {
     let n = 0; for (const j of MK.jobs) if (j.p && j.p.evals) n += j.p.evals;
-    $("#ilMsg").textContent = n ? "shaping the next maze  ·  " + n + " tried" : "shaping the next maze";
+    $("#ilMsg").textContent = n ? t("inf.shaping") + "  ·  " + tn("inf.tried", n) : t("inf.shaping");
   }
   /* the result of a maze, for a moment over the HUD */
   const popEl = $("#pop");
   let popT = 0;
   function popOn(stars, used, par) {
     clearTimeout(popT);
-    popEl.innerHTML = starsHTML(stars) + "<span>filled <b>" + used + "</b> &nbsp;·&nbsp; min <b>" + par + "</b>" + (stars === 4 ? " &nbsp;·&nbsp; rainbow" : "") + "</span>";
+    popEl.innerHTML = starsHTML(stars) + "<span>" + t("hud.filled", { n: "<b>" + used + "</b>" }) + " &nbsp;·&nbsp; " + t("hud.min", { n: "<b>" + par + "</b>" }) +
+      (stars === 4 ? " &nbsp;·&nbsp; " + esc(t("inf.rainbow")) : "") + "</span>";
     popEl.classList.add("on");
     popT = setTimeout(popOff, 1300);
   }
@@ -812,11 +925,11 @@
   }
   function pauseInf() {
     const run = G.inf;
-    showCard({ eyebrow: "maze " + pad2(run.n) + "  ·  attempt " + G.tryN, title: "Paused",
-      stats: [[run.cleared, run.cleared === 1 ? "maze cleared" : "mazes cleared"], [run.stars, "stars"], [DNAME[run.diff], "difficulty"]],
-      acts: [{ t: "resume", solid: true, fn: unpause },
-        { t: "restart", fn: function () { unpause(); beginRun(false); } },
-        { t: "quit", hold: true, fn: function () { unpause(); endRun(); } }] });
+    showCard({ eyebrow: esc(t("inf.maze", { n: pad2(run.n) }) + "  ·  " + t("game.try", { n: G.tryN })), title: esc(t("card.pause.title")),
+      stats: [[run.cleared, esc(tn("stat.mazes", run.cleared))], [run.stars, esc(tn("stat.stars", run.stars))], [esc(dname(run.diff)), esc(t("stat.diff"))]],
+      acts: [{ t: esc(t("card.pause.resume")), solid: true, fn: unpause },
+        { t: esc(t("card.pause.restart")), fn: function () { unpause(); beginRun(false); } },
+        { t: esc(t("card.pause.quit")), hold: true, fn: function () { unpause(); endRun(); } }] });
   }
   /* quitting ends the run (its best was saved as it went): a summary, then home or another run */
   function endRun() {
@@ -826,12 +939,12 @@
     /* the run is over: back to the home track under its summary ("again" starts another run, and another track) */
     homeMusic();
     const d = run.diff, best = S.inf.best[d];
-    showCard({ eyebrow: "infinite light  ·  " + DNAME[d], title: run.best && run.cleared ? "New best" : "Run over",
-      stats: [[run.cleared, run.cleared === 1 ? "maze cleared" : "mazes cleared"], [run.rainbows, run.rainbows === 1 ? "rainbow" : "rainbows"], [best, "best"]],
-      after: '<div class="bands">' + esc((run.cleared ? run.stars + (run.stars === 1 ? " star" : " stars") + " this run" : "No maze cleared this run") + " · " +
-        S.inf.total[d] + " " + DNAME[d] + (S.inf.total[d] === 1 ? " maze" : " mazes") + " cleared in all") + "</div>",
-      acts: [{ t: "again", solid: true, fn: function () { hideCard(); again(); } },
-        { t: "home", fn: function () { hideCard(); goHome(); } }] });
+    showCard({ eyebrow: esc(t("inf.tag") + "  ·  " + dname(d)), title: esc(run.best && run.cleared ? t("inf.results.best") : t("inf.results.title")),
+      stats: [[run.cleared, esc(tn("stat.mazes", run.cleared))], [run.rainbows, esc(tn("stat.rainbows", run.rainbows))], [best, esc(t("stat.best"))]],
+      after: '<div class="bands">' + esc((run.cleared ? tn("inf.results.stars", run.stars) : t("inf.results.none")) + " · " +
+        tn("inf.results.total", S.inf.total[d], { name: dname(d) })) + "</div>",
+      acts: [{ t: esc(t("card.inf.again")), solid: true, fn: function () { hideCard(); again(); } },
+        { t: esc(t("card.win.home")), fn: function () { hideCard(); goHome(); } }] });
   }
   function again() {
     const d = G.inf ? G.inf.diff : S.inf.diff;
@@ -848,10 +961,10 @@
     if (G.mode !== "play" || G.cardUp) return;
     MUSIC.suspend();
     if (G.inf) { pauseInf(); return; }
-    showCard({ eyebrow: "level " + pad2(G.n) + "  ·  attempt " + G.tryN, title: "Paused",
-      acts: [{ t: "resume", solid: true, fn: unpause },
-        { t: "restart", fn: function () { unpause(); beginRun(false); } },
-        { t: "quit", hold: true, fn: function () { unpause(); goHome(); } }] });
+    showCard({ eyebrow: esc(t("game.level", { n: pad2(G.n) }) + "  ·  " + t("game.try", { n: G.tryN })), title: esc(t("card.pause.title")),
+      acts: [{ t: esc(t("card.pause.resume")), solid: true, fn: unpause },
+        { t: esc(t("card.pause.restart")), fn: function () { unpause(); beginRun(false); } },
+        { t: esc(t("card.pause.quit")), hold: true, fn: function () { unpause(); goHome(); } }] });
   }
   function unpause() { hideCard(); if (!document.hidden) MUSIC.resume(); }
   document.addEventListener("visibilitychange", function () {
@@ -863,6 +976,8 @@
   window.addEventListener("keydown", function (e) {
     const c = e.code;
     if (c === "Escape") {
+      /* in Settings, the first Esc closes only the language list */
+      if (langOpen() && !G.cardUp) { closeLang(true); return; }
       if (G.cardUp) { if (G.mode === "play") unpause(); return; }
       if (G.mode === "play") pauseGame(); else if (G.mode === "inter") quitWaiting(); else if (panelOn()) show("home");
       return;
@@ -918,13 +1033,15 @@
 
   /* ---------------- boot ---------------- */
   function onResize() {
-    view.resize(); homeView.resize(); layoutHome();
+    view.resize(); homeView.resize(); layoutHome(); fitTitle();
     if (G.mode !== "home" && G.mode !== "launch" && G.L) layoutGame();
   }
   let rz = 0;
   window.addEventListener("resize", function () { clearTimeout(rz); rz = setTimeout(onResize, 100); });
   window.addEventListener("orientationchange", function () { setTimeout(onResize, 160); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { fitTitle(); });
   view.resize(); homeView.resize();
+  applyLang();
   startHome(); show("home");
   requestAnimationFrame(loop);
   /* a handle for tests and the console */

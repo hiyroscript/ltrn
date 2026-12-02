@@ -2,7 +2,7 @@
 
 A wall-walking maze game. Dash until you hit a wall, dive through walls, never cross your own trail.
 
-30 levels, 15 obstacles, and **Infinite Light**: an endless run of mazes made as you play, each one new, at the difficulty of level 10, 20 or 25. No build step: it is a static page with a canvas, a stylesheet and eight plain scripts (and a worker that runs one of them off the page's thread), with a soundtrack computed live in the browser (no audio files): a home track and three level tracks, all on one heist theme.
+30 levels, 15 obstacles, and **Infinite Light**: an endless run of mazes made as you play, each one new, at the difficulty of level 10, 20 or 25. No build step: it is a static page with a canvas, a stylesheet and nine plain scripts (and a worker that runs one of them off the page's thread), with a soundtrack computed live in the browser (no audio files): a home track and three level tracks, all on one heist theme.
 
 The mazes use the look of Practice Ground, the training room in [hiyroscript/alva](https://github.com/hiyroscript/alva): each maze is a grey training block set in that gridded room, its walls tall blocks whose faces drop to the floor below the stickman's feet, drawn in 2D canvas with perspective, gradients, bevels and soft shadows (no 3D models or libraries).
 
@@ -15,16 +15,17 @@ The mazes use the look of Practice Ground, the training room in [hiyroscript/alv
 | Swipe (touch) | Move in the swipe's direction |
 | Arrow keys or WASD | Move up / right / down / left |
 | `R` | Restart the current run |
-| `Esc` | Pause during a run; close Settings or Levels |
+| `Esc` | Pause during a run; close Settings or Levels (in Settings, while the language list is open, the first `Esc` closes only the list) |
 | `←` / `→` on the home screen | Browse levels |
 | `Enter` / `Space` on the home screen | Play the selected level; with Infinite Light's orb or slider focused, start a run |
 | Drag or tap Infinite Light's slider | Pick easy, medium or hard |
 | `←` `→` `↑` `↓`, `Home`, `End` on the focused slider | Step through the difficulties (the arrows only move the slider while it has the focus) |
 | `Esc` while the next maze is still being made | End the Infinite Light run |
+| `←` `→` `↑` `↓`, `Home`, `End`, `Enter` in the language list | Move between the languages (wrapping), jump to the ends, pick one |
 
 On the pause card **quit**, and on the cleared card **home**, are hold buttons: press and hold them to confirm.
 
-**The home screen** is split down the middle by a dotted line. On the right is the level card: the selected level's number, name and best stars, the arrows to browse, its play orb and a label. On the left is Infinite Light: its best run at the chosen difficulty, its own play orb and, under it, the difficulty slider, whose thumb is a face that gets crosser the harder you set it. Under both runs the demo strip, where the stickman loops through a little maze. On the narrowest phones (under 360px wide) the two cards stack, Infinite Light on top, with the dotted line across between them.
+**The home screen** is split down the middle by a dotted line. On the right is the level card: the selected level's number, name and best stars, the arrows to browse, its play orb and a label. On the left is Infinite Light: its best run at the chosen difficulty, its own play orb and, under it, the difficulty slider, whose thumb is a face that gets crosser the harder you set it. Under both runs the demo strip, where the stickman loops through a little maze. Right under the **settings** chip, a small round flag of the current language opens Settings with the language list open. On the narrowest phones (under 360px wide) the two cards stack, Infinite Light on top, with the dotted line across between them.
 
 **The goal** is to reach the chest.
 
@@ -112,7 +113,7 @@ A maze plays exactly like a level: the same rules, swipes and keys, deaths and a
 4. **Accepted only when every rule holds**, all checked with the real rules and solver: it can be solved and no measure gave up; **D is within ±2% of the target** (the levels' own band), widened to ±5% only once a budget of candidates has been spent (counted, not timed, so a seed always gives the same maze), and never further; **every obstacle matters**; **no floor is unused**; beams are shaped right; at most 3 scraps of floor and 4 solid 3×3 masses (the levels' own limits), and at least 42% of the inside floor (the levels have 44% to 63%); the start is on the floor with at least two first swipes that do something and live, and no single swipe opens the chest; medium and hard mazes have at least one trap. A maze that fails any rule is never used: it keeps trying instead.
 5. **Unlike the others.** A maze's signature is its obstacle kinds, size, start and chest corners, first move, its `sol`, and a fingerprint of its layout (the map cut into a 4×4 grid of wall density). A candidate is turned down if it has the same `sol` as, or the same obstacle kinds and a layout too alike (correlation of the fingerprints, with a little of the likeness of the `sol` move sequences) to, any of the run's last 50 mazes, the ones waiting to be played, or the 30 levels. It is also nudged away from the previous maze's start and chest corners and first move.
 
-Each maze is named from its seed in the levels' flavour, a light, fire, stone or weather word and a place (Ember Hollow, Slate Crossing, Frost Kiln…), never a level's name and never twice in a run.
+Each maze is named from its seed in the levels' flavour, a light, fire, stone or weather word and a place (Ember Hollow, Slate Crossing, Frost Kiln…), never a level's name and never twice in a run. The name is made in English (`GEN.name`, from the word lists `NAME_A` and `NAME_B` in `js/gen.js`) and shown word by word in the current language (see [Languages](#languages)).
 
 **Where it runs.** Making a maze can mean walking hundreds of thousands of states, so it never runs where it could hold up a frame: `js/gen-worker.js` runs `GEN.make` in a Web Worker (two at once on a phone or computer with the cores for it). Where the page can't start a worker (most browsers refuse one to a page opened from `file://`) the same code runs on the page's own thread a few milliseconds at a time between frames: every long job in `js/gen.js` is written as a step-wise job (a `function*` that yields every so often), which the tools and the worker simply run to the end. Up to two mazes are kept ready for the difficulty being played or picked on the home screen; the next is begun the moment one is taken, so the next maze is almost always there when the chest opens. If it isn't, the light breathes in the wipe until it is (`Esc` or **end run** leaves). Mazes made and not yet played are kept in the save, so the next visit starts with one ready.
 
@@ -129,6 +130,37 @@ Devtools' CPU throttling slows only the page's thread, not workers, so the last 
 **Trade-offs.** Hard is pinned to level 25 rather than level 30 (see above). D lands within ±2% almost always on Easy and Medium; on Hard about one maze in four needs the ±5% band (and never more). Hard mazes always include a null field. An obstacle that doesn't matter may be left out, so a maze's kinds can end up to two below its level's count (Easy keeps at least two), and each maze must have about as much floor as the levels (at least 42% of the inside) and no more solid wall masses than they do: rules of their own, on top of the levels', that keep a maze looking like one.
 
 `tools/infinite-check.js` runs from fixed seeds picked so the run takes about three and a half minutes; from the game's random seeds a run takes what the table says.
+
+## Languages
+
+The whole game can be played in ten languages. English is the main one: it is the default, and any string missing from another language falls back to it.
+
+| Code | Language | Flag | `<html lang>` |
+|---|---|---|---|
+| `en` | English | United States | `en` |
+| `zh` | 中文 (Mandarin, Simplified Chinese) | China | `zh-Hans` |
+| `es` | Español | Spain | `es` |
+| `ru` | Русский | Russia | `ru` |
+| `ja` | 日本語 | Japan | `ja` |
+| `pt` | Português (Brazil) | Brazil | `pt-BR` |
+| `de` | Deutsch | Germany | `de` |
+| `fr` | Français | France | `fr` |
+| `ko` | 한국어 | South Korea | `ko` |
+| `pl` | Polski | Poland | `pl` |
+
+- **Choosing.** Settings has Language as its first row: a chip with the current language's round flag and its own name. It opens a list of all ten, the current one marked (`aria-pressed`, `aria-current`). Arrow keys move between them, `Home` / `End` jump to the ends, `Enter` picks, `Esc` closes the list. Picking applies at once, with no reload: every screen, card, the HUD, the hints of the first levels, the toasts, Infinite Light's card, slider, interlude and summary. The round flag under the home screen's "settings" chip shows the current language and opens Settings with the list open.
+- **Default.** Until the player picks one, the game uses the first of the browser's languages (`navigator.languages`) it has, matched by prefix (`zh-TW` → 中文, `pt-PT` → Português, `fr-CA` → Français), else English. That guess is not saved; a choice is (`lang` in the save, `null` until then). Resetting progress keeps it. `<html lang>` follows the language, so screen readers, hyphenation and fonts follow it too.
+- **Names.** Level and obstacle names are translated, and read the same on the home card, the HUD, the obstacle cards, the Levels legend and the cleared card. `js/levels.js` keeps its English names (and obstacle descriptions) as data, since the tools read them; the game shows `level.<n>.name`, `obstacle.<k>.name` and `obstacle.<k>.body` from `js/i18n.js`. Infinite Light's maze names are made in English by `GEN.name` and shown through `inf.mazeName`, which puts the two translated words (`maze.a.<word>`, `maze.b.<word>`) in the language's order: *Ember Fall* is *Cascada de brasas* in Spanish, *Kaskade der Glut* in German, 残り火の滝 in Japanese. The deaths (`RULES.DEATH` in `js/rules.js`) are `death.<why>`. The game's own name, *Light's Translocation*, stays as it is.
+- **Fonts.** Every script comes from system fonts: `--disp` and `--mono` in `css/style.css` start with the platform's own UI and mono faces and end in Cyrillic-capable sans faces and a CJK stack (`--cjk`) whose order follows `:lang()`, so Han characters get Chinese shapes in Chinese and Japanese shapes in Japanese. The canvas's one piece of text (a sealed chest's gem count) uses the same `--mono` (`RENDER.setFont`). In Chinese, Japanese and Korean the wide letter-spacing of tags, chips and labels is dropped. Long words (German, Russian, Polish, Portuguese) wrap or hyphenate instead of running out of their box, a title with a word too long for its card shrinks until it fits, and a katakana word breaks only after its `・`. On a narrow phone, the HUD's stars and minimum move to a row of their own rather than cut a number off.
+- **Flags** are drawn as inline SVG by `I18N.flagSVG(code)`: no image files and no emoji (Windows has no flag emoji). Each flag covers its circle like `object-fit: cover`, centred on the part that matters, with a thin dark outline; the US flag shows its canton and stripes with a reduced star pattern, Spain has no coat of arms, Brazil's globe has no motto, and France uses three equal bands. Every flag gets its own clip-path ids.
+
+The engine, the flags, the Settings row, the home flag and the check are hiyroscript/shkr's, unchanged.
+
+**Adding a string.** Give it a stable id, add it to `STR.en` in `js/i18n.js` with the English text, then to every other language. In the page, mark the element `data-i18n="id"` (text) or `data-i18n-aria="id"` (`aria-label`); in `js/game.js`, use `t("id")`, with `{name}` / `{n}` placeholders filled from `t("id", { name: ... })`. A count that changes the words uses a plural family (`id.one`, `id.few`, `id.many`, `id.other`) and `tn("id", n)`, which picks the form with `Intl.PluralRules`. Run `node tools/i18n-check.js`.
+
+**Adding a language.** Add it to `LANGS` in `js/i18n.js` (code, its own name, flag id, `<html lang>` code), a full `STR` table with every English key, and a flag in `FLAGS`. If its script needs other fonts, extend the stacks in `css/style.css`. `tools/i18n-check.js` lists the ten languages it expects, so update it too.
+
+`node tools/i18n-check.js` fails if a language is missing a key English has or has one English doesn't, if a string is empty or has a double quote, if a string's placeholders differ from the English ones, if a plural family is incomplete, if the English level or obstacle names or descriptions drift from `js/levels.js`, the deaths from `js/rules.js` or the maze-name words from `js/gen.js`, if `index.html` or `js/game.js` uses an id English doesn't have, or if a flag doesn't draw. It runs first in CI, on every push and pull request.
 
 ## Music
 
@@ -221,6 +253,8 @@ index.html         markup: the canvas, the home / Settings / Levels screens, the
 css/style.css      all styles
 js/rules.js        RULES: movement, trail and obstacle rules (pure, no DOM)
 js/levels.js       OBSTACLES, the 30 LEVELS, the obstacle-card DEMOS and the HOME_DEMO strip
+js/i18n.js         I18N: the languages: every player-visible string in ten languages (I18N.t), and the round flags as
+                   inline SVG
 js/gen.js          GEN: the solver, the state-graph walk, analyze and relevance, the difficulty formula, the map search, and
                    Infinite Light's maze generator (pure, no DOM; in the page, the worker and Node alike)
 js/gen-worker.js   the Web Worker that runs GEN.make for Infinite Light
@@ -230,14 +264,15 @@ js/themes.js       THEMES: the four tracks, composed in that notation (home, and
 js/music.js        MUSIC: the soundtrack engine (master chain, a bus per theme, the remix layer, the scheduler, crossfades)
 js/game.js         screens, cards, HUD, input, Infinite Light's runs and its difficulty slider, the music cues, saved progress
                    and the main loop
-tools/             the tests and the command-line level tools (Node, no dependencies; they measure with js/gen.js), and
-                   music-check.js (the soundtrack)
+tools/             the tests and the command-line level tools (Node, no dependencies; they measure with js/gen.js),
+                   music-check.js (the soundtrack) and i18n-check.js (the translations: the same keys and placeholders
+                   in every language, the ids the game uses, the flags)
 .github/         the workflow that runs the tests on every push and pull request
 ```
 
 **How the pieces fit.** `rules.js` is the single source of truth for movement: `RULES.move(level, state, direction)` applies one swipe to a state and returns the list of events it caused (cells painted, each cell of a dash, a phase, a plant, a death, the win). It touches no DOM, so it loads in Node as well as the browser. `levels.js` is pure data. `gen.js` is the one implementation of the solver and the measures (the tools in `tools/` are its command lines, and the game's maze generator is built on it). `render.js` draws a level on a canvas and plays a move's events back as an animation; the game, the home screen's demo and each obstacle card's preview get their own view. `game.js` owns everything else: the screens, the overlay cards, the HUD, keyboard and swipe input, saved progress and the `requestAnimationFrame` loop. Every move the player makes, and every demo, goes through `RULES.move`.
 
-**Script order matters.** The eight files are plain classic scripts (no modules, no `defer`/`async`) that share the page's global scope: `rules.js` sets `RULES`, `levels.js` and `render.js` declare the top-level constants `OBSTACLES`, `LEVELS`, `DEMOS`, `HOME_DEMO` and `RENDER`, and `gen.js` sets `GEN`, reading `RULES`, `LEVELS` and `OBSTACLES` as it loads. `synth.js`, `themes.js` and `music.js` declare `SYNTH`, `THEMES` (which needs nothing) and `MUSIC` (which reads `SYNTH`, and `THEMES` once it runs). `game.js` reads all of them as soon as it runs and looks up the page's elements immediately, so it must load last, after all of the markup. That is why the `<script>` tags sit at the end of `<body>` in the order rules → levels → gen → render → synth → themes → music → game. The worker, `js/gen-worker.js`, loads rules → levels → gen the same way, with `importScripts`.
+**Script order matters.** The nine files are plain classic scripts (no modules, no `defer`/`async`) that share the page's global scope: `rules.js` sets `RULES`, `levels.js` and `render.js` declare the top-level constants `OBSTACLES`, `LEVELS`, `DEMOS`, `HOME_DEMO` and `RENDER`, and `gen.js` sets `GEN`, reading `RULES`, `LEVELS` and `OBSTACLES` as it loads. `i18n.js` sets `I18N` (it needs nothing; the strings and the flags). `synth.js`, `themes.js` and `music.js` declare `SYNTH`, `THEMES` (which needs nothing) and `MUSIC` (which reads `SYNTH`, and `THEMES` once it runs). `game.js` reads all of them as soon as it runs and looks up the page's elements immediately, so it must load last, after all of the markup. That is why the `<script>` tags sit at the end of `<body>` in the order rules → levels → i18n → gen → render → synth → themes → music → game (`i18n.js` after `levels.js` and before `game.js`, as in shkr). The worker, `js/gen-worker.js`, loads rules → levels → gen the same way, with `importScripts`.
 
 **Using the rules from Node.** `rules.js`, `levels.js` and `gen.js` export through `module.exports` when it exists:
 
@@ -249,9 +284,10 @@ Each level's `sol` is one solution that fills exactly `par` cells, written as `U
 
 ## Tools
 
-All of them call `RULES` directly, so they play exactly the game the player plays (`test-render.js` also drives `RENDER`'s own view, with no canvas), and they solve and measure with `js/gen.js`, the same code the game's maze generator runs. GitHub Actions runs the six tests on every push and pull request (`.github/workflows/tests.yml`), so a change to a level, to the drawing or to the generator that breaks one of them is caught:
+All of them call `RULES` directly, so they play exactly the game the player plays (`test-render.js` also drives `RENDER`'s own view, with no canvas), and they solve and measure with `js/gen.js`, the same code the game's maze generator runs. GitHub Actions runs the seven tests on every push and pull request (`.github/workflows/tests.yml`), so a change to a level, to the drawing or to the generator that breaks one of them is caught:
 
 ```bash
+node tools/i18n-check.js     # the translations (see Languages): keys, placeholders, plurals, names, ids, flags
 node tools/test-rules.js     # tests for the movement rules: the dash, phasing, the trail, every obstacle
 node tools/check-levels.js   # every level's sol reaches the chest filling par cells, and par and sol are what the
                              # solver finds; every obstacle card's preview and the home demo play out as stated
@@ -291,15 +327,17 @@ The weights were fixed before any level was designed. Level 1's score is D₁, a
 
 ## Settings and saved data
 
-Settings has the music's volume, two switches and a reset:
+Settings has the language, the music's volume, two switches and a reset:
+
+- **Language**: the first row; see [Languages](#languages).
 
 - **Music**: the soundtrack's volume, 0 to 100 (80 to begin with), live as the slider moves. At 0 the music is silent but everything else plays on as usual.
 
 - **Screen shake**: a small shake when a block collapses or a run ends.
 - **Obstacle cards**: show the card with a live preview when a level brings in a new obstacle.
-- **Reset progress**: asks for confirmation, then clears all unlocks, stars, best counts and attempts, and Infinite Light's best runs, maze counts and difficulty. The volume and the two switches are kept.
+- **Reset progress**: asks for confirmation, then clears all unlocks, stars, best counts and attempts, and Infinite Light's best runs, maze counts and difficulty. The settings are kept: the language, the volume and the two switches.
 
-Progress and settings are saved in the browser's `localStorage` under the key `lightstranslocation.v1`: the selected level, the highest unlocked level, the settings (`music`: the volume, 0 to 1; `shake`; `cards`), and for each level whether it is cleared, its best stars, its fewest cells filled and its number of attempts. Infinite Light adds `inf.diff` (the slider's stop: 0 easy, 1 medium, 2 hard), `inf.best[diff]` (the most mazes cleared in one run) and `inf.total[diff]` (mazes cleared ever), and two things that aren't progress and that a reset keeps: `tg[diff]`, each difficulty's target as measured from its level (with a fingerprint of the level, so it is measured again if the level changes), and `pre[diff]`, mazes made and not yet played. A save from before Infinite Light loads with no runs and the slider on easy; one from before the music, with the volume at 80.
+Progress and settings are saved in the browser's `localStorage` under the key `lightstranslocation.v1`: the selected level, the highest unlocked level, the settings (`music`: the volume, 0 to 1; `shake`; `cards`; `lang`: a language code, or `null` to follow the browser), and for each level whether it is cleared, its best stars, its fewest cells filled and its number of attempts. Infinite Light adds `inf.diff` (the slider's stop: 0 easy, 1 medium, 2 hard), `inf.best[diff]` (the most mazes cleared in one run) and `inf.total[diff]` (mazes cleared ever), and two things that aren't progress and that a reset keeps: `tg[diff]`, each difficulty's target as measured from its level (with a fingerprint of the level, so it is measured again if the level changes), and `pre[diff]`, mazes made and not yet played. A save from before Infinite Light loads with no runs and the slider on easy; one from before the music, with the volume at 80.
 
 ## Credits
 
