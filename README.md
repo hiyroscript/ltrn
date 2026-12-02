@@ -2,9 +2,16 @@
 
 A wall-walking maze game. Dash until you hit a wall, dive through walls, never cross your own trail.
 
-30 levels, 15 obstacles, and **Infinite Light**: an endless run of mazes made as you play, each one new, at the difficulty of level 10, 20 or 25. No build step: it is a static page with a canvas, a stylesheet and nine plain scripts (and a worker that runs one of them off the page's thread), with a soundtrack computed live in the browser (no audio files): a home track and three level tracks, all on one heist theme.
+30 levels, 15 obstacles, and **Infinite Light**: an endless run of mazes made as you play, each one new, at the difficulty of level 10, 20 or 25. No build step: it is a static page with a canvas, a stylesheet and nine plain scripts (and a worker that runs one of them off the page's thread; the developer build that this repo is adds two of its own, see [Builds](#builds)), with a soundtrack computed live in the browser (no audio files): a home track and three level tracks, all on one heist theme.
 
 The mazes use the look of Practice Ground, the training room in [hiyroscript/alva](https://github.com/hiyroscript/alva): each maze is a grey training block set in that gridded room, its walls tall blocks whose faces drop to the floor below the stickman's feet, drawn in 2D canvas with perspective, gradients, bevels and soft shadows (no 3D models or libraries).
+
+## Play
+
+- **Developer build:** https://hiyroscript.github.io/ltrn/ serves this repo as-is, and the repo is the developer build. All 30 levels are unlocked with three rainbow stars, and Settings has a developer section for unlocking, resetting and putting progress back, for playing Infinite Light from a chosen seed, and for listening to the soundtracks. Opening the repo's `index.html` from disk gives the same build.
+- **Release build:** the normal game, ready to upload to itch.io, Newgrounds and similar sites. Download [`lights-translocation.zip`](https://github.com/hiyroscript/ltrn/releases/download/latest/lights-translocation.zip) from the rolling `latest` release, or from the `lights-translocation-release` artifact of any **Build release** run on the Actions tab. `index.html` is at the root of the zip. See [Builds](#builds).
+
+Either way there is nothing to install: open `index.html` in a browser.
 
 ## How to play
 
@@ -115,6 +122,8 @@ A maze plays exactly like a level: the same rules, swipes and keys, deaths and a
 
 Each maze is named from its seed in the levels' flavour, a light, fire, stone or weather word and a place (Ember Hollow, Slate Crossing, Frost Kiln…), never a level's name and never twice in a run. The name is made in English (`GEN.name`, from the word lists `NAME_A` and `NAME_B` in `js/gen.js`) and shown word by word in the current language (see [Languages](#languages)).
 
+**A run from a seed.** A normal run plays the mazes made ahead for it, each from a fresh seed of its own (and the weights and mazes to avoid of the moment it was begun), so it can't be played again. A run can instead be made from one 32-bit seed (`GEN.runOrder`): maze *i* (from 0) gets the seed + *i* × 7919, weights that favour the kinds that run hasn't seen for a while, and the run's last mazes to stay unlike, and nothing else, not even the screen's shape, so the same seed and difficulty make the same mazes on any device. Its mazes are made for it alone, in order, one at a time (each follows from the ones before it), while the mazes made ahead wait; "again" on its summary plays it again, at once. `tools/infinite-check.js` and `tools/parity-check.js` make their runs this way, and the developer build plays one from a typed seed (see [Builds](#builds)), so a maze the check flags can be played in the browser: seed 20260101 on Easy opens with Salt Cistern and Soot Lock, as the check's table shows.
+
 **Where it runs.** Making a maze can mean walking hundreds of thousands of states, so it never runs where it could hold up a frame: `js/gen-worker.js` runs `GEN.make` in a Web Worker (two at once on a phone or computer with the cores for it). Where the page can't start a worker (most browsers refuse one to a page opened from `file://`) the same code runs on the page's own thread a few milliseconds at a time between frames: every long job in `js/gen.js` is written as a step-wise job (a `function*` that yields every so often), which the tools and the worker simply run to the end. Up to two mazes are kept ready for the difficulty being played or picked on the home screen; the next is begun the moment one is taken, so the next maze is almost always there when the chest opens. If it isn't, the light breathes in the wipe until it is (`Esc` or **end run** leaves). Mazes made and not yet played are kept in the save, so the next visit starts with one ready.
 
 **How long a maze takes.** Measured with the code as it is, on one core of a cloud server's Intel Xeon at 2.1 GHz (headless Chromium for the browser rows):
@@ -160,7 +169,7 @@ The engine, the flags, the Settings row, the home flag and the check are hiyrosc
 
 **Adding a language.** Add it to `LANGS` in `js/i18n.js` (code, its own name, flag id, `<html lang>` code), a full `STR` table with every English key, and a flag in `FLAGS`. If its script needs other fonts, extend the stacks in `css/style.css`. `tools/i18n-check.js` lists the ten languages it expects, so update it too.
 
-`node tools/i18n-check.js` fails if a language is missing a key English has or has one English doesn't, if a string is empty or has a double quote, if a string's placeholders differ from the English ones, if a plural family is incomplete, if the English level or obstacle names or descriptions drift from `js/levels.js`, the deaths from `js/rules.js` or the maze-name words from `js/gen.js`, if `index.html` or `js/game.js` uses an id English doesn't have, or if a flag doesn't draw. It runs first in CI, on every push and pull request.
+`node tools/i18n-check.js` fails if a language is missing a key English has or has one English doesn't, if a string is empty or has a double quote, if a string's placeholders differ from the English ones, if a plural family is incomplete, if the English level or obstacle names or descriptions drift from `js/levels.js`, the deaths from `js/rules.js` or the maze-name words from `js/gen.js`, if `index.html` or `js/game.js` uses an id English doesn't have, or if a flag doesn't draw. It runs first in CI, on every push and pull request, and on every release build. The developer-only UI (`js/dev.js`) stays in English and isn't checked.
 
 ## Music
 
@@ -206,7 +215,7 @@ A theme has `name`, `bpm` (free: the game is turn-based, so nothing has to keep 
 - **A bus per theme**: a 30 Hz high-pass, its own reverb and tempo-synced ping-pong delay (every channel sends to them: reverb and delay live on the bus, never on a note), the kick's pump (`duck` on the kick, `pump` on what it pumps), and the remix's low-pass and drop-out gate. `MUSIC.play(theme, fade)` gives the new theme a bus of its own and fades it in with an equal-power curve while the old bus fades out over the same time; the old one is let go once silent, so a crossfade never cuts a note off.
 - **Songs**: `makeSong` writes a theme's whole loop up front as note events on a grid of 48 ticks a beat (bar by bar, `SYNTH.renderBar`), every note's velocity varied a little, and the remix on top. The scheduler plays what falls inside a 0.3 s look-ahead, every 25 ms and every frame, and schedules the next loop's first events with the same look-ahead as any other, so the seam is seamless; an event more than 20 ms late is skipped, never bunched up. It renders the tones of the next 3 seconds with what time a call has left, a tone at a time (a chord's tones one per turn, so no call renders a whole chord), and on the home screen idle frames make the level tracks' drums and songs ahead (`MUSIC.warm`), so a level's start renders only its first bar's notes. A theme's bus is built before its clock starts (setting up a reverb takes a moment), so its first notes are never late. Tones no playing theme needs are let go.
 - **The remix**, from each section's `energy` (0 intro, 1 groove, 2 build, 3 peak / drop, 4 climax / second drop), with shkr's rules unchanged: the bar before a rise in energy into 3 or 4 is the build (the low-pass opens on the whole theme from 1 kHz, a snare roll speeds up from eighths to thirty-seconds under a noise sweep, the last sixteenth drops out); the drop lands on a sub boom; peak bars add a four-on-the-floor kick (where the theme's own kick leaves room), open hats on the off-beats, a sine sub on the chord's root and off-beat chord stabs that pump with the kick; the climax adds claps on 2 and 4; a breather right before a drop sinks into a low-pass wash. A loop is read round, so the bar before its first is its last.
-- `MUSIC.init()`, `play(theme, fade)`, `stop(fade)`, `suspend()` / `resume()` (a few milliseconds' fade around the context's own, so a pause never clicks), `setVol(v)`, `duck(on)`, `renderStats(theme, seconds, opt)` (an offline render, for the check), `info()` (what plays: name, beat, pass, section), and `ctx`, `current`.
+- `MUSIC.init()`, `play(theme, fade, opt)` (`opt`, to hear a theme in parts: `at`, the beat of its loop to start from; `mute`, roles to leave out, `remix` for the remix layer and the sections' sweeps; the game never passes it, the developer build's Soundtracks screen does), `stop(fade)`, `suspend()` / `resume()` (a few milliseconds' fade around the context's own, so a pause never clicks), `setVol(v)`, `duck(on)`, `renderStats(theme, seconds, opt)` (an offline render, for the check), `info()` (what plays: name, beat, pass, section), and `ctx`, `current`.
 
 ### Mixing rules
 
@@ -234,6 +243,54 @@ node tools/music-check.js home 2     # just some tracks (home, 0 Infiltration, 1
 
 The headless part runs in GitHub Actions with the other tests; `--render` takes several minutes and `--perf` about a minute.
 
+## Builds
+
+One source tree, two builds (the same split as hiyroscript/shkr's):
+
+| | Developer build | Release build |
+|---|---|---|
+| Where | this repo, served as-is by GitHub Pages at https://hiyroscript.github.io/ltrn/ (or `index.html` opened from disk) | [`lights-translocation.zip`](https://github.com/hiyroscript/ltrn/releases/download/latest/lights-translocation.zip), or the `lights-translocation-release` artifact of a workflow run |
+| What | the whole repo: the game plus `js/dev-config.js` and `js/dev.js` | only what the game needs to run: `index.html`, `css/` and the game's `js/` files (Infinite Light's worker among them), with all developer code removed |
+| Progress | every level unlocked and cleared with three rainbow stars on first load | the player's own: a new save starts at level 1 with no stars |
+| Extras | developer section in Settings (Infinite Light seeds and Soundtracks included), DEV badge on the home screen, "DEV ·" in the tab's title | none |
+| Save key | `lightstranslocation.dev.v1` (snapshot for "put back": `lightstranslocation.dev.snapshot`) | `lightstranslocation.v1` |
+
+The developer build needs no build step: Pages keeps deploying the `main` branch root exactly as before. Because the two builds use different save keys, the developer build never reads or writes a player's real save, even on the same origin.
+
+**Developer section** (Settings, below the normal rows; in English only). Each progress action asks for confirmation first, keeps the settings (music, screen shake, obstacle cards, language), and returns to the home screen.
+
+- *Unlock all (rainbow)*: every level unlocked and cleared at its par in one try (three rainbow stars). Infinite Light is left as it is.
+- *Reset progress*: a fresh game (level 1, no records, Infinite Light's best and total back to 0 at every difficulty and the slider on easy), and Infinite Light as on a first visit too: no mazes made ahead (`pre` and the ones in memory) and its targets (`tg`) measured again, to test the real first-time flow.
+- *Put progress back*: restores `unlocked`, `sel`, `rec` and `inf` exactly as they were right before the last reset, unlock all or set best to 0. Each of those saves a snapshot first. One level of undo, and the button is disabled when there is no snapshot.
+- *Infinite Light seed*: shows the seed of the last run from a seed this session (hex and decimal, and its difficulty) and plays the exact run of a typed seed (`0x1f2e3d4c` or `123456`) at the difficulty chosen beside it (the slider's to begin with); a seed that isn't one is marked (`aria-invalid`) and nothing starts. See [A run from a seed](#infinite-light): normal runs have no seed to show, since they play mazes made ahead.
+- *Set best to 0*: Infinite Light's best runs back to 0 at every difficulty, to see a first new best again (mazes cleared stay).
+- *Soundtracks*: a screen to listen to every track outside a run, the home track and the three level tracks (Infinite Light plays those too). It shows the theme (tempo, key and scale, the instruments of each part, the remix, reverb, swing, level, passes and loop length) and a map of its bars (height = energy, a dot where a section starts; click a bar to play from it). Play / stop, previous / next, what happens at the end of a whole loop (stop, repeat, next), and mutes for each part (lead, answer, harmony, bass, drums, fx, as the theme's channels name them, plus remix): a mute plays on from the same beat without that part (`MUSIC.play`'s `opt`). Keys: `Space` play / stop, `←` / `→` previous / next track, `Esc` back to Settings, which restarts the home track. It needs no confirmation and doesn't touch progress or settings (the music volume applies).
+
+**Release build.** `.github/workflows/build.yml` runs on every push to `main` (except pushes that only touch Markdown files, which don't go into the release) and on manual runs:
+
+1. The seven tests (the same as `tests.yml`, see [Tools](#tools)): `i18n-check.js`, `test-rules.js`, `check-levels.js`, `test-render.js`, `difficulty.js`, `infinite-check.js` and `music-check.js`. Any one stops the job on any failure.
+2. `bash tools/build-release.sh dist/release` copies `index.html`, `css/` and `js/` and nothing else (no `README.md`, `tools/`, `.github/` or `.git`), deletes `js/dev.js` and `js/dev-config.js`, removes the `<!-- dev-only -->` lines from `index.html`, and stamps `<meta name="ltrn-build" content="dev">` as `release · <short-sha> · <UTC date>`. Its guard then fails the build if the output still contains `dev.js`, `dev-config.js`, `dev-only`, `lightstranslocation.dev`, the developer section's ids, classes or text, any definition of `LTRN_DEV` / `LTRN_DEV_INIT`, or `LTRN_DEV` anywhere but `js/game.js`; if `index.html` still says `content="dev"`; if `js/gen.js` or `js/gen-worker.js` touches the page, audio, storage or the developer hooks (they must stay pure, so the tools, the worker and the parity check run the files the game does); if `index.html` loads a file that is missing; or if the release holds a file that nothing loads.
+3. `node tools/parity-check.js . dist/release` checks that the release holds only `index.html`, `css/` and `js/`, and that every shared file is byte-identical (`index.html` may differ only by the removed dev-only lines and the stamp), then loads `rules.js`, `levels.js` and `gen.js` from both trees in separate `vm` contexts. Every level, every obstacle card's scene and the home strip must compile identically; each one's solution must replay move for move to the same state, with the same events and the same stars (`RULES.starsFor`); and a seeded run that takes a wrong turn part-way must match after every move. Infinite Light's first mazes of a fixed seed at each difficulty (three easy, two medium, one hard, made in worker threads) must be the same in every field (map, par, sol, D and its parts, signature, name...), as must each difficulty's target, and each maze's sol must replay the same in both. It prints a table and names the first differing field on failure. About 40 seconds on four cores.
+4. Only if all of them pass: zip `dist/release` with `index.html` at the root, upload it as the `lights-translocation-release` artifact, and replace the rolling `latest` release (tag, title "Light's Translocation — latest build", the commit, its date, the build's date and the commit message in the notes). A manual run on another branch builds, checks and uploads the artifact but leaves `latest` alone.
+
+The gate cannot be skipped: there is no flag for it, and it runs in the same job as the zip.
+
+To build and check locally:
+
+```sh
+bash tools/build-release.sh /tmp/ltrn
+node tools/parity-check.js . /tmp/ltrn
+```
+
+`build-release.sh` builds only into an empty folder or over a previous release (never into the source tree or one of its folders); `LTRN_BUILD_SHA` overrides the commit in the stamp.
+
+**The dev-only marker rule.** Anything that exists only for the developer build must be removable by the build:
+
+- A whole developer file goes in `js/` and is deleted by `tools/build-release.sh` (add it there and to `DEV_FILES` in `tools/parity-check.js`), and its distinctive ids and text go in the guard's list in `build-release.sh`.
+- Anything else the game needs at runtime must be loaded by `index.html`, because the release keeps only `index.html` and the files it loads. A file in `css/` or `js/` that nothing loads fails the build. The one exception is Infinite Light's worker, `js/gen-worker.js`: `js/game.js` starts it (`new Worker`) and it loads its own scripts (`importScripts`), so the guard checks that `game.js` still starts it and that every script it imports is in the release.
+- Any line of `index.html` that only the developer build should have ends with `<!-- dev-only -->` on the same line, like the two dev `<script>` tags (`js/dev-config.js` first, before `rules.js`; `js/dev.js` last, after `game.js`).
+- Shared code (`js/*.js` other than the dev files, `css/style.css`) must not contain developer code. `js/game.js` only reads the optional `window.LTRN_DEV.saveKey` and calls `window.LTRN_DEV_INIT` if it exists (once, after every script has run), which does nothing in the release. `index.html` has `<meta name="ltrn-build" content="dev">` exactly once, for the stamp. `window.__LT`, the handle for tests and the console, is shared and in both builds; the developer section gets a copy of it through `LTRN_DEV_INIT`, and reaches nothing else of the game's. What it uses besides are general seams any caller can use: `launchInf(seed, diff)` and `forgetMazes()` on the handle, `GEN.runOrder` and `GEN.setTarget(i, null)`, and `MUSIC.play`'s `opt`.
+
 ## Running locally
 
 There is no build step and there are no dependencies. Either open `index.html` directly in a browser, or serve the folder:
@@ -244,7 +301,7 @@ python3 -m http.server
 
 and visit <http://localhost:8000>.
 
-GitHub Pages is enabled for this repository; it serves the files as they are. All paths in `index.html` are relative, so the game works from a subpath such as `/ltrn/`.
+GitHub Pages is enabled for this repository; it serves the files as they are, which is the developer build (see [Builds](#builds)). All paths in `index.html` are relative, so the game works from a subpath such as `/ltrn/`.
 
 ## Project structure
 
@@ -264,15 +321,22 @@ js/themes.js       THEMES: the four tracks, composed in that notation (home, and
 js/music.js        MUSIC: the soundtrack engine (master chain, a bus per theme, the remix layer, the scheduler, crossfades)
 js/game.js         screens, cards, HUD, input, Infinite Light's runs and its difficulty slider, the music cues, saved progress
                    and the main loop
+js/dev-config.js   developer build only (deleted from the release): the developer save key, loaded first
+js/dev.js          developer build only (deleted from the release): the DEV badge, the rainbow first load, Settings'
+                   developer section and the Soundtracks screen, loaded last
 tools/             the tests and the command-line level tools (Node, no dependencies; they measure with js/gen.js),
                    music-check.js (the soundtrack) and i18n-check.js (the translations: the same keys and placeholders
                    in every language, the ids the game uses, the flags)
-.github/         the workflow that runs the tests on every push and pull request
+tools/build-release.sh   builds the release (no developer code) and guards it against leaks (see Builds)
+tools/parity-check.js    checks that a release plays exactly like the source (see Builds)
+.github/workflows/tests.yml   runs the tests on every push and pull request
+.github/workflows/build.yml   builds, checks and publishes the release zip on every push to main
+.gitignore         dist/, where local release builds go
 ```
 
 **How the pieces fit.** `rules.js` is the single source of truth for movement: `RULES.move(level, state, direction)` applies one swipe to a state and returns the list of events it caused (cells painted, each cell of a dash, a phase, a plant, a death, the win). It touches no DOM, so it loads in Node as well as the browser. `levels.js` is pure data. `gen.js` is the one implementation of the solver and the measures (the tools in `tools/` are its command lines, and the game's maze generator is built on it). `render.js` draws a level on a canvas and plays a move's events back as an animation; the game, the home screen's demo and each obstacle card's preview get their own view. `game.js` owns everything else: the screens, the overlay cards, the HUD, keyboard and swipe input, saved progress and the `requestAnimationFrame` loop. Every move the player makes, and every demo, goes through `RULES.move`.
 
-**Script order matters.** The nine files are plain classic scripts (no modules, no `defer`/`async`) that share the page's global scope: `rules.js` sets `RULES`, `levels.js` and `render.js` declare the top-level constants `OBSTACLES`, `LEVELS`, `DEMOS`, `HOME_DEMO` and `RENDER`, and `gen.js` sets `GEN`, reading `RULES`, `LEVELS` and `OBSTACLES` as it loads. `i18n.js` sets `I18N` (it needs nothing; the strings and the flags). `synth.js`, `themes.js` and `music.js` declare `SYNTH`, `THEMES` (which needs nothing) and `MUSIC` (which reads `SYNTH`, and `THEMES` once it runs). `game.js` reads all of them as soon as it runs and looks up the page's elements immediately, so it must load last, after all of the markup. That is why the `<script>` tags sit at the end of `<body>` in the order rules → levels → i18n → gen → render → synth → themes → music → game (`i18n.js` after `levels.js` and before `game.js`, as in shkr). The worker, `js/gen-worker.js`, loads rules → levels → gen the same way, with `importScripts`.
+**Script order matters.** The nine files are plain classic scripts (no modules, no `defer`/`async`) that share the page's global scope: `rules.js` sets `RULES`, `levels.js` and `render.js` declare the top-level constants `OBSTACLES`, `LEVELS`, `DEMOS`, `HOME_DEMO` and `RENDER`, and `gen.js` sets `GEN`, reading `RULES`, `LEVELS` and `OBSTACLES` as it loads. `i18n.js` sets `I18N` (it needs nothing; the strings and the flags). `synth.js`, `themes.js` and `music.js` declare `SYNTH`, `THEMES` (which needs nothing) and `MUSIC` (which reads `SYNTH`, and `THEMES` once it runs). `game.js` reads all of them as soon as it runs and looks up the page's elements immediately, so it must load last, after all of the markup. That is why the `<script>` tags sit at the end of `<body>` in the order rules → levels → i18n → gen → render → synth → themes → music → game (`i18n.js` after `levels.js` and before `game.js`, as in shkr). The worker, `js/gen-worker.js`, loads rules → levels → gen the same way, with `importScripts`. The developer build adds two more, each on a line marked `<!-- dev-only -->`: `js/dev-config.js` before everything (so `game.js` finds its save key), and `js/dev.js` after `game.js` (see [Builds](#builds)).
 
 **Using the rules from Node.** `rules.js`, `levels.js` and `gen.js` export through `module.exports` when it exists:
 
@@ -303,7 +367,11 @@ node tools/music-check.js    # the soundtrack (see Music): every theme compiles,
                              # rules, the grid, the swing, passes that differ, loop lengths and the arrangement
 node tools/solve.js [n ...]  # the optimal solver: par and one optimal sol for each level, compared with levels.js
 node tools/gen.js [n|all]    # measures a level: choices, traps, dives, whether each obstacle matters
+bash tools/build-release.sh /tmp/ltrn      # the release build, guarded against developer code (see Builds)
+node tools/parity-check.js . /tmp/ltrn     # the release plays exactly like the source (see Builds)
 ```
+
+The last two run, after the seven tests, in `.github/workflows/build.yml`, which publishes the release zip from `main` (see [Builds](#builds)).
 
 `tools/solve.js`, `tools/gen.js` and `tools/difficulty.js` are command lines over `js/gen.js` (`GEN.solve`, `GEN.analyze`, `GEN.relevance`, `GEN.formula`, `GEN.difficulty`, `GEN.search`), so there is one implementation and the numbers they print are the ones the game aims at. `tools/solve.js` searches the full state (position, feet, facing, the trail, collapsed blocks, the key, shards, the switch, and the move count's phase for pulse lasers and saws) for the fewest cells filled, then the fewest moves. `tools/gen.js` also has the annealing search that proposed the level maps (aiming each at its difficulty target), which were then picked and touched up by hand.
 
@@ -337,7 +405,7 @@ Settings has the language, the music's volume, two switches and a reset:
 - **Obstacle cards**: show the card with a live preview when a level brings in a new obstacle.
 - **Reset progress**: asks for confirmation, then clears all unlocks, stars, best counts and attempts, and Infinite Light's best runs, maze counts and difficulty. The settings are kept: the language, the volume and the two switches.
 
-Progress and settings are saved in the browser's `localStorage` under the key `lightstranslocation.v1`: the selected level, the highest unlocked level, the settings (`music`: the volume, 0 to 1; `shake`; `cards`; `lang`: a language code, or `null` to follow the browser), and for each level whether it is cleared, its best stars, its fewest cells filled and its number of attempts. Infinite Light adds `inf.diff` (the slider's stop: 0 easy, 1 medium, 2 hard), `inf.best[diff]` (the most mazes cleared in one run) and `inf.total[diff]` (mazes cleared ever), and two things that aren't progress and that a reset keeps: `tg[diff]`, each difficulty's target as measured from its level (with a fingerprint of the level, so it is measured again if the level changes), and `pre[diff]`, mazes made and not yet played. A save from before Infinite Light loads with no runs and the slider on easy; one from before the music, with the volume at 80.
+Progress and settings are saved in the browser's `localStorage` under the key `lightstranslocation.v1` (the developer build saves under `lightstranslocation.dev.v1` instead, so it never touches a player's save: see [Builds](#builds)): the selected level, the highest unlocked level, the settings (`music`: the volume, 0 to 1; `shake`; `cards`; `lang`: a language code, or `null` to follow the browser), and for each level whether it is cleared, its best stars, its fewest cells filled and its number of attempts. Infinite Light adds `inf.diff` (the slider's stop: 0 easy, 1 medium, 2 hard), `inf.best[diff]` (the most mazes cleared in one run) and `inf.total[diff]` (mazes cleared ever), and two things that aren't progress and that a reset keeps: `tg[diff]`, each difficulty's target as measured from its level (with a fingerprint of the level, so it is measured again if the level changes), and `pre[diff]`, mazes made and not yet played. A save from before Infinite Light loads with no runs and the slider on easy; one from before the music, with the volume at 80.
 
 ## Credits
 

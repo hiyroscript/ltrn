@@ -758,7 +758,8 @@
     for (let k = 0; k < s.length; k++) { h ^= s.charCodeAt(k); h = Math.imul(h, 0x01000193); }
     return DIFFS[i].lv + ":" + (h >>> 0).toString(36);
   }
-  function setTarget(i, t) { if (t && t.key === levelKey(i) && t.D > 0) TARGETS[i] = t; }
+  /* a target measured before (and saved); null forgets this page's, so it is measured again when next needed */
+  function setTarget(i, t) { if (t === null) TARGETS[i] = undefined; else if (t && t.key === levelKey(i) && t.D > 0) TARGETS[i] = t; }
   function targetKnown(i) { return TARGETS[i] || null; }
 
   /* ---------------- how alike two mazes are ----------------
@@ -1102,6 +1103,17 @@
       if (o.trace) o.trace({ tries: tries, candidates: i, W: W, H: H, kinds: kinds, best: top.D, err: top.err, map: top.map });
     }
   }
+  /* a run from one seed, maze after maze: what make() is asked for next, given the run's mazes so far (made: oldest
+     first). Maze i (from 0) gets seed + i × 7919, weights that favour the kinds the run hasn't seen for a while, and the
+     run's last mazes to stay unlike; nothing else, not even the screen's shape, so a seed makes the same run anywhere.
+     tools/infinite-check.js and tools/parity-check.js make their runs this way, and so does the game for a run it is
+     given a seed for (its other runs play the mazes made ahead for them, each from a fresh seed of its own) */
+  function runOrder(diff, seed, made) {
+    const since = {}, weights = {}, sigs = made.map(function (m) { return m.sig; });
+    for (const m of made) for (const k of KINDS) since[k] = m.kinds.indexOf(k) >= 0 ? 0 : (since[k] === undefined ? 5 : since[k]) + 1;
+    for (const k of KINDS) weights[k] = Math.pow((since[k] === undefined ? 5 : since[k]) + 1, 2);
+    return { diff: diff, seed: (seed + made.length * 7919) >>> 0, weights: weights, recent: sigs.slice(-3), avoid: sigs.slice(-50) };
+  }
   /* the maze as the game takes it */
   function finish(c, o, di, tries, ctx) {
     const sig = c.sig, a = c.a;
@@ -1120,7 +1132,7 @@
     units: units, withCells: withCells, formula: formula, WEIGHTS: WEIGHTS, KIND: KIND, MAX_STATES: MAX_STATES, PLAIN: PLAIN,
     rng: rng, misshapen: misshapen, noise: noise, lumps: lumps, openness: openness, floorParts: floorParts, liveFirst: liveFirst, FLOORISH: FLOORISH, WALLISH: WALLISH,
     randomMap: randomMap, cellsOf: cellsOf, furnish: furnish, place: place, mutate: mutate, show: show,
-    make: function (o) { return run(makeG(o)); }, makeG: makeG, target: function (i) { return run(targetG(i)); }, targetG: targetG,
+    make: function (o) { return run(makeG(o)); }, makeG: makeG, runOrder: runOrder, target: function (i) { return run(targetG(i)); }, targetG: targetG,
     setTarget: setTarget, targetKnown: targetKnown, levelKey: levelKey, DIFFS: DIFFS, KINDS: KINDS, signature: signature, similar: similar, likeness: likeness,
     SIMILAR: SIMILAR, levelSignatures: levelSignatures, name: name, NAME_A: NAME_A, NAME_B: NAME_B
   };

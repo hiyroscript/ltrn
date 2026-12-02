@@ -25,9 +25,10 @@ global.RULES = require("../js/rules.js");
 const R = global.RULES, GEN = require("../js/gen.js");
 const { standing, playing, trail } = require("./test-render.js");
 
-/* how many mazes of each difficulty, and the seed each difficulty's run starts from (maze i gets SEED + i × 7919). The
-   seeds are fixed so the run is the same every time; these were picked among a few so it takes a few minutes, as a
-   test should (a run in the game, from random seeds, takes what it takes: see the README) */
+/* how many mazes of each difficulty, and the seed each difficulty's run starts from (GEN.runOrder: maze i gets
+   SEED + i × 7919). The seeds are fixed so the run is the same every time; these were picked among a few so it takes a
+   few minutes, as a test should (a run in the game, from random seeds, takes what it takes: see the README). The
+   developer build plays these very runs from the same seeds (README: Builds) */
 const COUNT = [10, 6, 3], SEED = [20260101, 11011, 6006];
 const want = process.argv.slice(2).map(Number);
 const pad = function (s, n) { s = String(s); while (s.length < n) s += " "; return s; };
@@ -41,18 +42,16 @@ for (let di = 0; di < 3; di++) {
   const tg = GEN.target(di), name = GEN.DIFFS[di].k;
   console.log("\n" + name + ": " + n + " mazes aimed at level " + GEN.DIFFS[di].lv + "'s D = " + tg.D.toFixed(2));
   console.log(" #  name               size   D        error    band  par moves dives traps choices doomed kinds  states  tries   ms   obstacles");
-  /* a run, as the game makes it: each maze unlike the ones before, the kinds not seen for a while favoured */
-  const sigs = [], since = {}, names = [], made = [];
+  /* a run from one seed, as the game makes one (GEN.runOrder): each maze unlike the ones before, the kinds not seen
+     for a while favoured */
+  const names = [], made = [];
   for (let i = 0; i < n; i++) {
-    const weights = {};
-    for (const k of GEN.KINDS) weights[k] = Math.pow((since[k] === undefined ? 5 : since[k]) + 1, 2);
     const t0 = Date.now();
-    const m = GEN.make({ diff: di, seed: SEED[di] + i * 7919, weights: weights, recent: sigs.slice(-3), avoid: sigs.slice(-50) });
+    const m = GEN.make(GEN.runOrder(di, SEED[di], made));
     const ms = Date.now() - t0;
-    for (const k of GEN.KINDS) since[k] = m.kinds.indexOf(k) >= 0 ? 0 : (since[k] === undefined ? 5 : since[k]) + 1;
     m.name = GEN.name(m.seed, names); names.push(m.name);
     const flags = check(m, di, tg, made);
-    sigs.push(m.sig); made.push(m);
+    made.push(m);
     const p = m.parts;
     console.log(lpad(i + 1, 2) + "  " + pad(m.name, 18) + " " + pad(m.map[0].length + "x" + m.map.length, 6) + " " + pad(m.D.toFixed(2), 8) + " " +
       pad((m.err >= 0 ? "+" : "") + (m.err * 100).toFixed(2) + "%", 8) + " " + pad("±" + Math.round(m.band * 100) + "%", 5) + " " +

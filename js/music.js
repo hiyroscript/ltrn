@@ -275,6 +275,7 @@ const MUSIC = (function () {
          next event is still well ahead, so no single call costs a frame */
       if (t > now + .08 && performance.now() - w0 > 4) break;
       P.ei++;
+      if (P.mute && muted(P, e)) continue;
       /* a late note is dropped; a late filter move still happens, from where it would be by now */
       if (t < now - LATE) { if (e.y === "f") fxAt(P, e, t, now); else stats.skipped++; continue; }
       playEv(P, e, Math.max(t, now));
@@ -299,6 +300,8 @@ const MUSIC = (function () {
     }
   }
   function playEv(P, e, t) { stats.played++; if (e.y === "f") fxAt(P, e, t); else themeNote(P, e, t); }
+  /* a role the player leaves out (play's opt.mute): a note's channel's, and remix for the bus's own filter moves */
+  function muted(P, e) { return !!P.mute[e.y === "f" ? "remix" : (P.S.theme.channels[e.c] || {}).role]; }
   /* the bus's own automation (the remix's low-pass and drop-out). `at` is when the event is due; given `now` (a late
      event), it is applied from then on, where it would be by that time */
   function fxAt(P, e, at, now) {
@@ -354,9 +357,22 @@ const MUSIC = (function () {
     for (let i = 0; i < n; i++) { const x = i / (n - 1) * Math.PI / 2; c[i] = to > from ? from + (to - from) * Math.sin(x) : to + (from - to) * Math.cos(x); }
     try { param.setValueCurveAtTime(c, at, dur); } catch (e) { param.linearRampToValueAtTime(to, at + dur); }
   }
-  function newPlayer(S, f) {
+  function newPlayer(S, f, opt) {
     /* the bus first (setting up its reverb takes a moment), then the clock, so the first notes are never late */
-    const bus = newThemeBus(S), now = ctx.currentTime, P = { S: S, T: S.T, bus: bus, t0: now + 0.1, ei: 0, cyc: 0, wi: 0, wcyc: 0, end: Infinity, at: now };
+    const bus = newThemeBus(S), now = ctx.currentTime, P = { S: S, T: S.T, bus: bus, t0: now + 0.1, ei: 0, cyc: 0, wi: 0, wcyc: 0, end: Infinity, at: now,
+      mute: opt && opt.mute || null };
+    /* from a beat part-way in: the clock set back by it and the events before it passed over, their filter moves
+       applied so the filter is where it would be by then */
+    const at = opt && opt.at > 0 ? opt.at : 0;
+    if (at) {
+      P.t0 -= at * S.spb; P.cyc = Math.floor(at / S.cycle);
+      const b = at - P.cyc * S.cycle;
+      while (P.ei < S.ev.length && S.ev[P.ei].t < b) {
+        const e = S.ev[P.ei++];
+        if (e.y === "f" && !(P.mute && muted(P, e))) fxAt(P, e, P.t0 + (P.cyc * S.cycle + e.t) * S.spb, now + 0.1);
+      }
+      P.wi = P.ei; P.wcyc = P.cyc;
+    }
     const g = P.bus.out.gain;
     g.setValueAtTime(0, now); fade(g, 0, 1, now + 0.003, Math.max(0.05, f));
     return P;
@@ -371,15 +387,17 @@ const MUSIC = (function () {
 
   /* ---------------- API ---------------- */
   /* crossfade from whatever plays to theme T over `f` seconds (default 0.8), looping it from its start; nothing if T is
-     already playing. False without an audio context (no gesture yet, or no Web Audio) */
-  function play(T, f) {
+     already playing. opt, to hear a theme in parts: at, the beat of its loop to start from (counted from its first
+     pass); mute, the roles to leave out ({ bass: true }; remix: the remix layer and the sections' filter sweeps). With
+     opt, T starts again even if it is playing. False without an audio context (no gesture yet, or no Web Audio) */
+  function play(T, f, opt) {
     if (!ctx || !T) return false;
-    if (cur && cur.T === T) return true;
+    if (cur && cur.T === T && !opt) return true;
     f = f === undefined ? 0.8 : Math.max(0, f);
     if (cur) { fadeOut(cur, f); old.push(cur); cur = null; }
     const S = songOf(T);
     prepare(S);
-    cur = newPlayer(S, f);
+    cur = newPlayer(S, f, opt);
     if (!timer && !offline) timer = setInterval(schedule, TICK);
     schedule();
     return true;
