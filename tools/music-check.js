@@ -26,7 +26,8 @@
      form     the loop is long enough before it repeats exactly (home 2 minutes, a
               level track 2.5); home never rises above energy 1 (no drops); a level
               track has at least two drops a pass, each after a build of 4 or 8 bars
-              (energy 2), a breakdown, and the spy chord (17 in harmonicMinor)
+              (energy 2), a breakdown, and the spy chord (17 in harmonicMinor); a
+              section's own filter sweep never on a bar the remix builds or drops on
 
    --render (needs the pre-installed Playwright + Chromium)
      MUSIC.renderStats at 22050 Hz, full volume, the whole loop and 8 s past its
@@ -99,6 +100,13 @@ function themeErrors(T) {
 function formErrors(k, T, S) {
   const errs = [], E = S.energy, n = E.length, per = n / S.passes, home = k === "home";
   if (S.seconds < (home ? MIN_HOME : MIN_TRACK)) errs.push("form: the loop is " + S.seconds.toFixed(0) + " s before it repeats, under " + (home ? MIN_HOME : MIN_TRACK));
+  /* a section's own filter sweep shares the remix's low-pass: never on a bar that builds, drops or washes */
+  S.marks.forEach(function (mk) {
+    const f = T.sections[mk.name].filter;
+    if (!f) return;
+    if (!(f[0] >= 20 && f[0] <= 20000 && f[1] >= 20 && f[1] <= 20000)) errs.push("form: section " + mk.name + " filters outside 20 Hz - 20 kHz");
+    for (let b = mk.bar; b < mk.bar + mk.bars; b++) if (S.plan[b].build || S.plan[b].drop || S.plan[b].wash) { errs.push("form: section " + mk.name + " filters a bar the remix builds or drops on"); break; }
+  });
   if (home) { if (Math.max.apply(null, E) > 1) errs.push("form: home rises above energy 1"); return errs; }
   for (let p = 0; p < S.passes; p++) {
     let drops = 0, brk = false;

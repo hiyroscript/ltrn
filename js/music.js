@@ -184,6 +184,14 @@ const MUSIC = (function () {
       }
     }
     S.bars = bar; S.cycle = bar * 4; S.seconds = S.cycle * spb; S.energy = E; S.marks = marks;
+    /* a section's own filter sweep (`filter: [from, to]`, Hz, across the section on the remix's low-pass: an intro
+       opening up, a breakdown heard through the wall), and wide open again after it if it ends below */
+    marks.forEach(function (mk, i) {
+      const f = T.sections[mk.name].filter;
+      if (!f) return;
+      ev.push({ y: "f", k: "lp", f0: f[0], f1: f[1], n: mk.bars * 4, b: mk.bar * 4, o: 0 });
+      if (f[1] < 20000) ev.push({ y: "f", k: "lp", f0: 20000, f1: 20000, n: 0, b: marks[(i + 1) % marks.length].bar * 4, o: 0 });
+    });
     const plan = remixPlan(E);
     for (let b = 0; b < bar; b++) remixBar(S, b, plan[b], harm[b], kicks[b], ev);
     ev.forEach(function (e) { e.t = e.b + e.o / spb; });
@@ -273,18 +281,21 @@ const MUSIC = (function () {
     }
   }
   /* render the tones of P's notes in the next `ahead` seconds, one at a time, while less than `cap` ms have passed
-     since w0 (a tone can take several milliseconds, and one is never split) */
+     since w0 (a tone can take several milliseconds, and one is never split; a chord's tones are taken one a turn, P.wn
+     the next of them, so a four-note chord never lands in one call) */
   function warmUntil(P, w0, cap, ahead) {
     const S = P.S, E = S.ev, spb = S.spb, now = ctx.currentTime;
     if (!E.length) return;
-    if (P.wcyc < P.cyc || (P.wcyc === P.cyc && P.wi < P.ei)) { P.wcyc = P.cyc; P.wi = P.ei; }
+    if (P.wcyc < P.cyc || (P.wcyc === P.cyc && P.wi < P.ei)) { P.wcyc = P.cyc; P.wi = P.ei; P.wn = 0; }
     while (performance.now() - w0 < cap) {
-      if (P.wi >= E.length) { P.wi = 0; P.wcyc++; }
+      if (P.wi >= E.length) { P.wi = 0; P.wcyc++; P.wn = 0; }
       const e = E[P.wi], sp = S.theme.channels[e.c];
       if (P.t0 + (P.wcyc * S.cycle + e.t) * spb > now + ahead) break;
-      P.wi++;
-      if (sp && sp.tone) for (const n of e.ms || [e.m]) cache.bank.tone(sp.tone, n);
-      else if (sp && sp.drum) cache.bank.drum(sp.drum, sp.opts || {});
+      if (sp && sp.tone) {
+        const ns = e.ms || [e.m];
+        if ((P.wn || 0) < ns.length) { cache.bank.tone(sp.tone, ns[P.wn || 0]); P.wn = (P.wn || 0) + 1; if (P.wn < ns.length) continue; }
+      } else if (sp && sp.drum) cache.bank.drum(sp.drum, sp.opts || {});
+      P.wi++; P.wn = 0;
     }
   }
   function playEv(P, e, t) { stats.played++; if (e.y === "f") fxAt(P, e, t); else themeNote(P, e, t); }
@@ -320,16 +331,16 @@ const MUSIC = (function () {
     for (const e of S.ev) { const sp = S.theme.channels[e.c]; if (sp && sp.tone) for (const n of e.ms || [e.m]) keys["tone:" + sp.tone + ":" + Math.round(n)] = 1; }
     return (S.tones = keys);
   }
-  /* a theme's drums, its reverb, the noise and the tones of its first bars, made before it starts so the first bars
-     never stall on them (the rest render as the scheduler reaches them); tones no playing theme needs let go (a
+  /* a theme's drums, its reverb, the noise and the tones of its first bar, made before it starts so the first notes
+     never stall on them (the rest warm a tone at a time, a few seconds ahead); tones no playing theme needs let go (a
      theme's tones can take tens of megabytes) */
   function prepare(S) {
     const T = S.theme, bank = cache.bank, RV = T.reverb || {};
     bank.reverb(RV.seconds || 2.4, RV.damp === undefined ? .5 : RV.damp); bank.noise();
     for (const e of S.ev) {
       const sp = T.channels[e.c]; if (!sp) continue;
-      const soon = e.b < 12;
-      /* the theme's drums all now; the remix's (channels "~...") only for the first bars, the rest warm ahead */
+      const soon = e.b < 4;
+      /* the theme's drums all now; the remix's (channels "~...") only for the first bar, the rest warm ahead */
       if (sp.drum) { if (soon || e.c[0] !== "~") bank.drum(sp.drum, sp.opts || {}); }
       else if (sp.tone && soon) for (const n of e.ms || [e.m]) bank.tone(sp.tone, n);
     }
@@ -344,7 +355,8 @@ const MUSIC = (function () {
     try { param.setValueCurveAtTime(c, at, dur); } catch (e) { param.linearRampToValueAtTime(to, at + dur); }
   }
   function newPlayer(S, f) {
-    const now = ctx.currentTime, P = { S: S, T: S.T, bus: newThemeBus(S), t0: now + 0.1, ei: 0, cyc: 0, wi: 0, wcyc: 0, end: Infinity, at: now };
+    /* the bus first (setting up its reverb takes a moment), then the clock, so the first notes are never late */
+    const bus = newThemeBus(S), now = ctx.currentTime, P = { S: S, T: S.T, bus: bus, t0: now + 0.1, ei: 0, cyc: 0, wi: 0, wcyc: 0, end: Infinity, at: now };
     const g = P.bus.out.gain;
     g.setValueAtTime(0, now); fade(g, 0, 1, now + 0.003, Math.max(0.05, f));
     return P;
