@@ -1122,6 +1122,6 @@
     randomMap: randomMap, cellsOf: cellsOf, furnish: furnish, place: place, mutate: mutate, show: show,
     make: function (o) { return run(makeG(o)); }, makeG: makeG, target: function (i) { return run(targetG(i)); }, targetG: targetG,
     setTarget: setTarget, targetKnown: targetKnown, levelKey: levelKey, DIFFS: DIFFS, KINDS: KINDS, signature: signature, similar: similar, likeness: likeness,
-    SIMILAR: SIMILAR, levelSignatures: levelSignatures, name: name
+    SIMILAR: SIMILAR, levelSignatures: levelSignatures, name: name, NAME_A: NAME_A, NAME_B: NAME_B
   };
 });

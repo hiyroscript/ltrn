@@ -18,40 +18,40 @@
     <header class="bar">
       <span class="tag"><b>Light's</b> translocation</span>
       <nav>
-        <button class="chip" data-go="settings">settings</button>
+        <span class="set-wrap"><button class="chip" data-go="settings" data-i18n="home.settings">settings</button><button class="flag-btn" id="homeFlag" aria-label="Language: English"></button></span>
       </nav>
     </header>
     <main class="mid">
       <div class="halves">
-        <section class="hcard" id="cardInf" role="region" aria-label="Infinite Light">
-          <span class="tag" id="infTag">infinite light</span>
+        <section class="hcard" id="cardInf" role="region" aria-label="Infinite Light" data-i18n-aria="inf.aria.card">
+          <span class="tag" id="infTag" data-i18n="inf.tag">infinite light</span>
           <div class="tbox"><h2 class="title" id="infTitle"></h2></div>
           <div class="best" id="infBest">no runs yet</div>
           <div class="play-row">
             <button class="pulse" id="infOrb" aria-label="Play Infinite Light, easy"><i></i><b></b><u aria-hidden="true"></u></button>
           </div>
-          <div class="dsl" id="diffSl" role="slider" tabindex="0" aria-label="Difficulty" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" aria-valuetext="easy">
+          <div class="dsl" id="diffSl" role="slider" tabindex="0" aria-label="Difficulty" data-i18n-aria="inf.aria.diff" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" aria-valuetext="easy">
             <div class="dsl-track" aria-hidden="true"><i class="dsl-fill"></i><s></s><s></s><s></s></div>
             <div class="dsl-thumb" aria-hidden="true"><svg class="face" viewBox="-6 -6 112 112"></svg></div>
           </div>
           <span class="tag" id="diffLbl">easy</span>
         </section>
         <div class="divider" aria-hidden="true"></div>
-        <section class="hcard" id="cardLv" role="region" aria-label="Levels">
+        <section class="hcard" id="cardLv" role="region" aria-label="Levels" data-i18n-aria="inf.aria.levels">
           <span class="tag" id="lvTag">level 01</span>
           <div class="tbox"><h1 class="title" id="title"></h1></div>
           <div class="stars" id="homeStars"></div>
           <div class="play-row">
-            <button class="arrow" id="prevBtn" aria-label="Previous level"></button>
+            <button class="arrow" id="prevBtn" aria-label="Previous level" data-i18n-aria="aria.prev"></button>
             <button class="pulse" id="startOrb" aria-label="Play"><i></i><b></b><u aria-hidden="true"></u></button>
-            <button class="arrow next" id="nextBtn" aria-label="Next level"></button>
+            <button class="arrow next" id="nextBtn" aria-label="Next level" data-i18n-aria="aria.next"></button>
           </div>
           <span class="tag" id="startLbl">play</span>
         </section>
       </div>
     </main>
     <footer class="bar" id="homeFoot">
-      <button class="chip" data-go="levels">levels</button>
+      <button class="chip" data-go="levels" data-i18n="home.levels">levels</button>
       <div class="rail"><div class="rail-fill" id="railFill" style="width:0%"></div></div>
       <span class="tag" id="progTag">01 / 30</span>
     </footer>
@@ -61,25 +61,30 @@
 <section id="settings" class="screen paper">
   <div class="col">
     <div class="panel-head">
-      <h2 class="panel-title">Settings</h2>
-      <button class="chip" data-go="home">close</button>
+      <h2 class="panel-title" data-i18n="settings.title">Settings</h2>
+      <button class="chip" data-go="home" data-i18n="common.close">close</button>
     </div>
     <div class="panel-body">
+      <div class="set-row one" id="langRow">
+        <div class="lbl"><b data-i18n="settings.lang">Language</b></div>
+        <div class="set-ctl"><button class="chip lang-cur" id="langBtn" aria-expanded="false" aria-controls="langList" aria-label="Language: English"><span class="flag-i" id="langBtnFlag"></span><span id="langBtnName">English</span></button></div>
+        <div class="lang-list hide" id="langList" role="group" aria-label="Languages" data-i18n-aria="settings.lang.list"></div>
+      </div>
       <div class="set-row one">
-        <div class="lbl"><b>Music</b></div>
-        <div class="set-ctl"><input type="range" id="volRange" min="0" max="100" step="1" aria-label="Music volume"><output id="volOut">80</output></div>
+        <div class="lbl"><b data-i18n="settings.music">Music</b></div>
+        <div class="set-ctl"><input type="range" id="volRange" min="0" max="100" step="1" aria-label="Music volume" data-i18n-aria="settings.music.aria"><output id="volOut">80</output></div>
       </div>
       <div class="set-row">
-        <div class="lbl"><b>Screen shake</b><span>A small shake when a block collapses or a run ends.</span></div>
-        <div class="set-ctl"><button class="sw" id="shakeSw" aria-pressed="true" aria-label="Screen shake"></button></div>
+        <div class="lbl"><b data-i18n="settings.shake">Screen shake</b><span data-i18n="settings.shake.body">A small shake when a block collapses or a run ends.</span></div>
+        <div class="set-ctl"><button class="sw" id="shakeSw" aria-pressed="true" aria-label="Screen shake" data-i18n-aria="settings.shake"></button></div>
       </div>
       <div class="set-row">
-        <div class="lbl"><b>Obstacle cards</b><span>Show a card with a live preview when a level brings in a new obstacle.</span></div>
-        <div class="set-ctl"><button class="sw" id="cardSw" aria-pressed="true" aria-label="Obstacle cards"></button></div>
+        <div class="lbl"><b data-i18n="settings.cards">Obstacle cards</b><span data-i18n="settings.cards.body">Show a card with a live preview when a level brings in a new obstacle.</span></div>
+        <div class="set-ctl"><button class="sw" id="cardSw" aria-pressed="true" aria-label="Obstacle cards" data-i18n-aria="settings.cards"></button></div>
       </div>
       <div class="set-row">
-        <div class="lbl"><b>Reset progress</b><span>Clears level unlocks, stars and attempts, and Infinite Light's best runs, maze counts and difficulty.</span></div>
-        <div class="set-ctl"><button class="chip danger" id="resetBtn">reset</button></div>
+        <div class="lbl"><b data-i18n="settings.reset">Reset progress</b><span data-i18n="settings.reset.body">Clears level unlocks, stars and attempts, and Infinite Light's best runs, maze counts and difficulty.</span></div>
+        <div class="set-ctl"><button class="chip danger" id="resetBtn" data-i18n="settings.reset.btn">reset</button></div>
       </div>
     </div>
   </div>
@@ -88,8 +93,8 @@
 <section id="levels" class="screen paper">
   <div class="col">
     <div class="panel-head">
-      <h2 class="panel-title">Levels</h2>
-      <button class="chip" data-go="home">close</button>
+      <h2 class="panel-title" data-i18n="levels.title">Levels</h2>
+      <button class="chip" data-go="home" data-i18n="common.close">close</button>
     </div>
     <div class="panel-body">
       <div class="grid" id="lvGrid"></div>
@@ -102,8 +107,8 @@
   <div class="hud-top">
     <div class="meta" id="hudLevel"></div>
     <div class="hud-right">
-      <button class="rb-btn" id="restartBtn" aria-label="Restart"><svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.3-5.4"/><path d="M4 4.5v4.3h4.3"/></svg></button>
-      <button id="pauseBtn" aria-label="Pause"></button>
+      <button class="rb-btn" id="restartBtn" aria-label="Restart" data-i18n-aria="aria.restart"><svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.3-5.4"/><path d="M4 4.5v4.3h4.3"/></svg></button>
+      <button id="pauseBtn" aria-label="Pause" data-i18n-aria="aria.pause"></button>
     </div>
   </div>
   <div class="hud-sub">
@@ -115,13 +120,14 @@
 
 <div id="hint" class="off" aria-live="polite"></div>
 <div id="pop" aria-live="polite"></div>
-<div id="interlude" aria-live="polite"><span class="tag" id="ilTag"></span><h2 class="title" id="ilTitle"></h2><div class="il-wait" id="ilWait"><span class="pulse" aria-hidden="true"><i></i><b></b></span><span class="tag" id="ilMsg">shaping the next maze</span><button class="chip" id="ilQuit">end run</button></div></div>
+<div id="interlude" aria-live="polite"><span class="tag" id="ilTag"></span><h2 class="title" id="ilTitle"></h2><div class="il-wait" id="ilWait"><span class="pulse" aria-hidden="true"><i></i><b></b></span><span class="tag" id="ilMsg">shaping the next maze</span><button class="chip" id="ilQuit" data-i18n="inf.endRun">end run</button></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <div id="overlay"><div class="card" id="card"></div></div>
 
 <script src="js/rules.js"></script>
 <script src="js/levels.js"></script>
+<script src="js/i18n.js"></script>
 <script src="js/gen.js"></script>
 <script src="js/render.js"></script>
 <script src="js/synth.js"></script>

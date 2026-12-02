@@ -9,6 +9,7 @@
 const RENDER = (function () {
   "use strict";
   const R = RULES, T = R.T, DX = R.DX, DY = R.DY;
+  let BADGEFONT = "ui-monospace, Menlo, monospace";   /* set by setFont */
   const COL = {
     page: "#EDEFF2", path: "#C6CDD7", wall: "#0A0A10", trail: "#E4EEFB", ink: "#0A0A10",
     laser: "#FF2952", spike: "#FF9F1A", ward: "#6A4DFF", goo: "#1FE05C", crumble: "#B5F51B", key: "#FFC400", pulse: "#FF3DB5",
@@ -2554,7 +2555,7 @@ const RENDER = (function () {
     function chestBadge(c, G, n) {
       const top = lidPt(G, 0, G.x, 0, G.tH), h = Math.max(10, G.cs * 0.36), txt = String(n), cs = G.cs;
       c.save();
-      c.font = "700 " + Math.round(h * 0.72) + "px ui-monospace, Menlo, monospace"; c.textAlign = "left"; c.textBaseline = "middle";
+      c.font = "700 " + Math.round(h * 0.72) + "px " + BADGEFONT; c.textAlign = "left"; c.textBaseline = "middle";
       const tw = c.measureText(txt).width, pad = h * 0.3, gw = h * 0.5, w = pad + gw + h * 0.16 + tw + pad * 0.9;
       const x = top[0] - w / 2, y = top[1] - h - cs * 0.04;
       c.shadowColor = CHEST.badgeShade; c.shadowBlur = h * 0.35 * V.dpr; c.shadowOffsetY = h * 0.08 * V.dpr;
@@ -3126,6 +3127,9 @@ const RENDER = (function () {
     };
     return V;
   }
-  return { create: create, COL: COL, wallView: wallView, standAt: standAt, STAND: STAND };
+  /* the fonts the canvas writes in, from css/style.css (js/game.js, applyLang): f is --mono for the language (with
+     its CJK fallbacks), d is --disp. The only text drawn is the chest's gem count, in f */
+  function setFont(f, d) { if (f) BADGEFONT = f; }
+  return { create: create, COL: COL, wallView: wallView, standAt: standAt, STAND: STAND, setFont: setFont };
 })();
 if (typeof module === "object" && module.exports) module.exports = RENDER;
