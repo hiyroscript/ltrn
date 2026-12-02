@@ -169,6 +169,15 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;tou
 .set-row .lbl b{display:block;font-weight:500;font-size:15px}
 .set-row .lbl span{font-size:12px;color:var(--faint);line-height:1.45;display:block;margin-top:3px}
 .set-ctl{display:flex;align-items:center;gap:12px;flex:0 0 auto}
+/* the Music slider (shkr's): a 2px rail like the home screen's, filled in ink up to the thumb (Firefox draws that
+   progress itself; WebKit has no part for it, so js/game.js sets --v and the track paints it) */
+.set-row output{font-family:var(--mono);font-size:12px;color:var(--dim);width:34px;text-align:right;flex:0 0 auto}
+input[type=range]{-webkit-appearance:none;appearance:none;width:clamp(110px,26vw,170px);height:24px;background:none;flex:0 0 auto;cursor:pointer;--v:80%}
+input[type=range]::-webkit-slider-runnable-track{height:2px;border-radius:2px;background:linear-gradient(var(--fg),var(--fg)) 0 0/var(--v) 100% no-repeat,var(--paper-3)}
+input[type=range]::-moz-range-track{height:2px;background:var(--paper-3);border-radius:2px}
+input[type=range]::-moz-range-progress{height:2px;background:var(--fg);border-radius:2px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:var(--fg);margin-top:-7px}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border:none;border-radius:50%;background:var(--fg)}
 .sw{width:46px;height:26px;border-radius:100px;background:var(--track);position:relative;flex:0 0 auto;transition:background .18s;
   border:var(--edge-w) solid var(--edge)}
 .sw::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;
@@ -178,8 +187,10 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;tou
 @media (max-width:560px){
   .set-row{flex-direction:column;align-items:stretch;gap:12px}
   .set-ctl{justify-content:flex-end}
+  input[type=range]{width:min(210px,58vw)}
   /* a row with no description (class one) keeps its control beside the name */
   .set-row.one{flex-direction:row;align-items:center}
+  .set-row.one input[type=range]{width:min(210px,44vw)}
 }
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(54px,1fr));gap:8px}
 .cell{aspect-ratio:1;border-radius:12px;border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;

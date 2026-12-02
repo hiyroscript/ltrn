@@ -2,7 +2,7 @@
 
 A wall-walking maze game. Dash until you hit a wall, dive through walls, never cross your own trail.
 
-30 levels, 15 obstacles, and **Infinite Light**: an endless run of mazes made as you play, each one new, at the difficulty of level 10, 20 or 25. No build step: it is a static page with a canvas, a stylesheet and five plain scripts (and a worker that runs one of them off the page's thread).
+30 levels, 15 obstacles, and **Infinite Light**: an endless run of mazes made as you play, each one new, at the difficulty of level 10, 20 or 25. No build step: it is a static page with a canvas, a stylesheet and eight plain scripts (and a worker that runs one of them off the page's thread), with a soundtrack computed live in the browser (no audio files): a home track and three level tracks, all on one heist theme.
 
 The mazes use the look of Practice Ground, the training room in [hiyroscript/alva](https://github.com/hiyroscript/alva): each maze is a grey training block set in that gridded room, its walls tall blocks whose faces drop to the floor below the stickman's feet, drawn in 2D canvas with perspective, gradients, bevels and soft shadows (no 3D models or libraries).
 
@@ -130,6 +130,75 @@ Devtools' CPU throttling slows only the page's thread, not workers, so the last 
 
 `tools/infinite-check.js` runs from fixed seeds picked so the run takes about three and a half minutes; from the game's random seeds a run takes what the table says.
 
+## Music
+
+A soundtrack on one theme, the mission (a heist: spy films, safecracking, laser grids, a crew on a clock, the getaway), in four tracks. There are no audio files: every sound is computed in the browser with Web Audio, by the engine ported from [hiyroscript/shkr](https://github.com/hiyroscript/shkr) (itself on hiyroscript/alva's notation and instruments). The music never touches the rules, the levels or the drawing.
+
+### What plays when
+
+- **Home**: the home track, *Safehouse*, from the first tap or key press (browsers allow sound only after one), looping for as long as you stay on the home screen, Levels or Settings.
+- **A level starts** (Play, "next level" or "replay" on the cleared card): one of the three level tracks, *Infiltration*, *The Vault* or *Getaway*, picked at random among the two that didn't just play, so two levels in a row never share a track. It crossfades in (0.8 s from the home track, 0.6 s from another level track), plays under the obstacle card, and loops for as long as the level is played.
+- **Deaths, getting stuck and restarts** (the HUD's restart button, `R`, the pause card's restart) are not new levels: the track plays straight through them, never restarted or interrupted.
+- **Cleared card**: the level's track plays on under it, 6 dB lower, until "next level", "replay" or "home".
+- **Infinite Light**: launching a run (or "again") is a level start, and so is each new maze after one is cleared: a new random track, never the one before. Deaths and restarts inside a maze keep it. Ending the run (quit, or "end run" while a maze is made) crossfades back to the home track under the run's summary.
+- **Home again** (quit from the pause card, "home" on a card): the home track, crossfaded over 0.8 s.
+- **Pause**: the pause card suspends the music, and resume (or restart) picks it up where it was. A hidden tab suspends it on any screen; it comes back with the tab unless the pause card is up.
+- **Volume**: Settings → Music, 0 to 100, live. At 0 the music is silent and everything else carries on.
+
+### The tracks
+
+All four are built on one hook, **the mission motif**: a chromatic creep on the fifth (the fifth, a semitone up, a semitone more, back down: semitones 7 8 9 8) answered by a leap to the octave that falls back through the major seventh to the fifth. Eight bars: creep, leap, the creep again climbing back, a sigh onto the fifth (open); the creep, the leap a third higher, a run down the harmonic minor, and home (the ninth, the seventh below, the tonic). Its progression is i(maj7) i(maj7) VImaj7 V7 | i(maj7) iv7 V7 i(maj7), and every cadence of the hook lands on the **spy chord**, the minor-major seventh (degree 1 with the `7` shape in `harmonicMinor`), so the four sound like one family. The home track introduces it; each level track is a remix of it in its own style, with remix production (see the engine, below).
+
+| Track | Tempo, key | Style | Loop |
+| --- | --- | --- | --- |
+| **Safehouse** (home) | 96 bpm, D dorian, light swing | The briefing: spy lounge. A Rhodes states the motif, the vibraphone answers, upright bass, brushes, shaker and rim, a soft string pad; each phrase lands on a two-bar tag in D harmonic minor (A7 to the spy chord). Pass 1 sparse, pass 2 the full band (walking bass, muted brass stabs on the off-beats), pass 3 the motif on vibraphone over a half-time feel, pass 4 back home. Never above energy 1: no drops. | 3:00 (4 passes of 18 bars) |
+| **Infiltration** | 112 bpm, E harmonic minor | Stealth. A ticking clock and a drone, a music box hinting at the creep; a pizzicato ostinato and the bass, the motif on music box then vibraphone; staccato strings, taiko and timpani build into a drop where a filtered saw lead takes the motif; a breakdown of strings and choir under the motif at half speed; the climax has it an octave up on a brighter lead. Pass 2 adds counter-lines and a busier kit, pass 3 the motif in thirds, lifted a semitone. | 5:09 (3 passes of 48 bars) |
+| **The Vault** | 122 bpm, A dorian / harmonic minor, swung sixteenths | Spy-funk and house: safecracking. A surf guitar picks the motif's first half as a riff over the dorian vamp (Am7, D7), Rhodes, cowbell and woodblock; brass stretches the creep into each drop under a riser; the drops chop the motif into call and response (brass calls each creep, the lead answers each leap), with big brass hits on the spy chord and off-beat house bass. The second drop is a whole tone up, in B (the door opens; its build pivots through G and F#7), the brass under the lead in thirds (`shift`). Pass 2 chops the brass into sixteenths, pass 3 tremolo-picks the guitar (`repeat`). | 4:20 (3 passes of 44 bars) |
+| **Getaway** | 140 bpm, C minor | The chase. A siren over a ghosted bass pulse; a breakbeat with ghost notes, a driving sixteenth bass, a pluck arpeggio and a wide supersaw growling the creep low; the drops put the motif on the supersaw with choir and strings (pass 2 re-rhythms it 3-3-2), the second drop an octave up, and the third build turns to C major so the final drop plays the very same motif in ionian: the escape works. Three drops a pass. | 3:19 (2 passes of 58 bars) |
+
+Every level track has an intro, a 4- or 8-bar build before each drop, two or three drops a pass, a breakdown, and different parts on each pass; a whole loop runs well past two and a half minutes before it repeats exactly (the home track's, three minutes).
+
+### How a track is written
+
+`js/themes.js` writes the four in the notation of `js/synth.js` (described at its top): melodies in scale degrees (`>5:4 3:2` = degree 5 for a quarter, accented, then 3 for an eighth; `'` / `,` octaves, `#` / `b` semitones, `.:4` a rest), chord-relative lines in chord tones only (`R 3 5 7 8 9 10 12`), a chord a bar (`1 4 6 5`, shapes `7`, `add9`, `sus2`, `sus4`, `5`: `47` is the 4 chord with its seventh), and drum lines a character a sixteenth (`X` accent, `x`, `o` ghost). Because a melody is in degrees, the same hook reads in any mode: the dorian spelling (`6b`, `7#`) sounds exactly the harmonic minor one, and Getaway's final drop plays the harmonic minor degrees in ionian.
+
+A theme has `name`, `bpm` (free: the game is turn-based, so nothing has to keep time with it), `tonic` (the MIDI note of degree 1), `scale`, `swing`, `reverb`, `delay`, `level`, its `channels` (an instrument: a `tone` rendered per note, a `synth` built live or a `drum`, with its `gain`, `pan`, `octave`, sends and its `role`: lead, answer, harmony, bass, drums or fx) and its `parts`. Its sections are written with shkr's `build()`: a `song` list of `[name, bars, chords, play, options]`, where `mel(lines, last, { vel, octave, shift, repeat })` fits a melody to its section and ends it on the cadence `last`, and a channel's entry can be a list, one entry a pass. The sections in order are the theme's `loop`, played `passes` times before it repeats exactly; `lift` moves a whole pass by some semitones. A section's options: `energy` (below), `scale` (its own mode), `transpose`, `crash` (on its first bar), `fill` (the beat of its last bar), `riser` (into its end).
+
+### The engine
+
+`js/music.js` is shkr's engine, trimmed to what this game needs (nothing in it reads a level, a chart or the game's clock):
+
+- **Master**: the mix → broad shelves → a glue compressor → a limiter → a safety curve (straight to 0.8, easing into a ceiling of 0.97) → the volume → a pause fade → out.
+- **A bus per theme**: a 30 Hz high-pass, its own reverb and tempo-synced ping-pong delay (every channel sends to them: reverb and delay live on the bus, never on a note), the kick's pump (`duck` on the kick, `pump` on what it pumps), and the remix's low-pass and drop-out gate. `MUSIC.play(theme, fade)` gives the new theme a bus of its own and fades it in with an equal-power curve while the old bus fades out over the same time; the old one is let go once silent, so a crossfade never cuts a note off.
+- **Songs**: `makeSong` writes a theme's whole loop up front as note events on a grid of 48 ticks a beat (bar by bar, `SYNTH.renderBar`), every note's velocity varied a little, and the remix on top. The scheduler plays what falls inside a 0.3 s look-ahead, every 25 ms and every frame, and schedules the next loop's first events with the same look-ahead as any other, so the seam is seamless; an event more than 20 ms late is skipped, never bunched up. It renders the tones of the next 3 seconds with what time a call has left, and on the home screen idle frames make the level tracks' drums and songs ahead (`MUSIC.warm`), so a level's start renders only its first notes. Tones no playing theme needs are let go.
+- **The remix**, from each section's `energy` (0 intro, 1 groove, 2 build, 3 peak / drop, 4 climax / second drop), with shkr's rules unchanged: the bar before a rise in energy into 3 or 4 is the build (the low-pass opens on the whole theme from 1 kHz, a snare roll speeds up from eighths to thirty-seconds under a noise sweep, the last sixteenth drops out); the drop lands on a sub boom; peak bars add a four-on-the-floor kick (where the theme's own kick leaves room), open hats on the off-beats, a sine sub on the chord's root and off-beat chord stabs that pump with the kick; the climax adds claps on 2 and 4; a breather right before a drop sinks into a low-pass wash. A loop is read round, so the bar before its first is its last.
+- `MUSIC.init()`, `play(theme, fade)`, `stop(fade)`, `suspend()` / `resume()` (a few milliseconds' fade around the context's own, so a pause never clicks), `setVol(v)`, `duck(on)`, `renderStats(theme, seconds, opt)` (an offline render, for the check), `info()` (what plays: name, beat, pass, section), and `ctx`, `current`.
+
+### Mixing rules
+
+Kept true by `tools/music-check.js`:
+
+- **Never clips**: an offline render of every whole loop at full volume peaks under 0.97.
+- **Level-matched**: the three level tracks' RMS (over a whole loop) within 1.5 dB of each other, the home track no more than 2.5 dB under them. Within a track each role is set by measurement (K-weighted stems from `renderStats` with `only`): the melody about -22 dB, harmony and bass about -25.5, drums about -24 (softer on the home track's brushes), the answers a few dB under the melody; then the theme's `level` sets the whole.
+- **Voices**: at most 60 at once (shkr's cap), and no event scheduled late (`stats.skipped` stays 0 in normal play).
+- **Notation**: every bar of a melody or line is exactly 16 sixteenths; lines use only chord tones (`R 3 5 7 8 9 10 12`); every channel names a known instrument and a role; no chord part on a synth that plays one note at a time (lead, bass, drone, siren...).
+- **Placement**: the bass mono and centred, every lead centred, answers and harmony panned; reverb and delay on the bus, not per note.
+
+Measured today: peaks 0.60 to 0.72; the level tracks at -18.4 to -18.6 dBFS RMS over a whole loop (0.3 dB apart), the home track 0.9 dB under them; at most 30 voices; every loop's seam clean; and played live at 4x CPU throttling, crossfading from track to track, no event late. A level's start (`play()`) renders only its first notes, about 25 ms unthrottled, under the wipe.
+
+```bash
+node tools/music-check.js            # headless, a second: every theme compiles; the notation, instruments, roles and
+                                     # pans; every event on the integer grid and the swing; each pass differing from the
+                                     # others; loop lengths; the arrangement (drops after 4- or 8-bar builds, a
+                                     # breakdown, the spy chord; home never above energy 1)
+node tools/music-check.js --render   # Chromium (the pre-installed Playwright): renders every whole loop and 8 s past its
+                                     # seam: peak, RMS and the level spread, silent seconds, voices, the seam
+node tools/music-check.js --perf     # plays them live at 4x CPU throttling, crossfading, and counts late events
+node tools/music-check.js home 2     # just some tracks (home, 0 Infiltration, 1 The Vault, 2 Getaway)
+```
+
+The headless part runs in GitHub Actions with the other tests; `--render` takes several minutes and `--perf` about a minute.
+
 ## Running locally
 
 There is no build step and there are no dependencies. Either open `index.html` directly in a browser, or serve the folder:
@@ -153,14 +222,19 @@ js/gen.js          GEN: the solver, the state-graph walk, analyze and relevance,
                    Infinite Light's maze generator (pure, no DOM; in the page, the worker and Node alike)
 js/gen-worker.js   the Web Worker that runs GEN.make for Infinite Light
 js/render.js       RENDER: draws a maze (in its Practice Ground room) and the stickman on a canvas and animates a move's events
-js/game.js         screens, cards, HUD, input, Infinite Light's runs and its difficulty slider, saved progress and the main loop
-tools/             the tests and the command-line level tools (Node, no dependencies; they measure with js/gen.js)
+js/synth.js        SYNTH: the instruments and the music notation (copied verbatim from hiyroscript/shkr)
+js/themes.js       THEMES: the four tracks, composed in that notation (home, and the three level tracks)
+js/music.js        MUSIC: the soundtrack engine (master chain, a bus per theme, the remix layer, the scheduler, crossfades)
+js/game.js         screens, cards, HUD, input, Infinite Light's runs and its difficulty slider, the music cues, saved progress
+                   and the main loop
+tools/             the tests and the command-line level tools (Node, no dependencies; they measure with js/gen.js), and
+                   music-check.js (the soundtrack)
 .github/         the workflow that runs the tests on every push and pull request
 ```
 
 **How the pieces fit.** `rules.js` is the single source of truth for movement: `RULES.move(level, state, direction)` applies one swipe to a state and returns the list of events it caused (cells painted, each cell of a dash, a phase, a plant, a death, the win). It touches no DOM, so it loads in Node as well as the browser. `levels.js` is pure data. `gen.js` is the one implementation of the solver and the measures (the tools in `tools/` are its command lines, and the game's maze generator is built on it). `render.js` draws a level on a canvas and plays a move's events back as an animation; the game, the home screen's demo and each obstacle card's preview get their own view. `game.js` owns everything else: the screens, the overlay cards, the HUD, keyboard and swipe input, saved progress and the `requestAnimationFrame` loop. Every move the player makes, and every demo, goes through `RULES.move`.
 
-**Script order matters.** The five files are plain classic scripts (no modules, no `defer`/`async`) that share the page's global scope: `rules.js` sets `RULES`, `levels.js` and `render.js` declare the top-level constants `OBSTACLES`, `LEVELS`, `DEMOS`, `HOME_DEMO` and `RENDER`, and `gen.js` sets `GEN`, reading `RULES`, `LEVELS` and `OBSTACLES` as it loads. `game.js` reads all of them as soon as it runs and looks up the page's elements immediately, so it must load last, after all of the markup. That is why the `<script>` tags sit at the end of `<body>` in the order rules → levels → gen → render → game. The worker, `js/gen-worker.js`, loads rules → levels → gen the same way, with `importScripts`.
+**Script order matters.** The eight files are plain classic scripts (no modules, no `defer`/`async`) that share the page's global scope: `rules.js` sets `RULES`, `levels.js` and `render.js` declare the top-level constants `OBSTACLES`, `LEVELS`, `DEMOS`, `HOME_DEMO` and `RENDER`, and `gen.js` sets `GEN`, reading `RULES`, `LEVELS` and `OBSTACLES` as it loads. `synth.js`, `themes.js` and `music.js` declare `SYNTH`, `THEMES` (which needs nothing) and `MUSIC` (which reads `SYNTH`, and `THEMES` once it runs). `game.js` reads all of them as soon as it runs and looks up the page's elements immediately, so it must load last, after all of the markup. That is why the `<script>` tags sit at the end of `<body>` in the order rules → levels → gen → render → synth → themes → music → game. The worker, `js/gen-worker.js`, loads rules → levels → gen the same way, with `importScripts`.
 
 **Using the rules from Node.** `rules.js`, `levels.js` and `gen.js` export through `module.exports` when it exists:
 
@@ -172,7 +246,7 @@ Each level's `sol` is one solution that fills exactly `par` cells, written as `U
 
 ## Tools
 
-All of them call `RULES` directly, so they play exactly the game the player plays (`test-render.js` also drives `RENDER`'s own view, with no canvas), and they solve and measure with `js/gen.js`, the same code the game's maze generator runs. GitHub Actions runs the five tests on every push and pull request (`.github/workflows/tests.yml`), so a change to a level, to the drawing or to the generator that breaks one of them is caught:
+All of them call `RULES` directly, so they play exactly the game the player plays (`test-render.js` also drives `RENDER`'s own view, with no canvas), and they solve and measure with `js/gen.js`, the same code the game's maze generator runs. GitHub Actions runs the six tests on every push and pull request (`.github/workflows/tests.yml`), so a change to a level, to the drawing or to the generator that breaks one of them is caught:
 
 ```bash
 node tools/test-rules.js     # tests for the movement rules: the dash, phasing, the trail, every obstacle
@@ -186,6 +260,8 @@ node tools/difficulty.js     # every level's difficulty score D against the curv
 node tools/infinite-check.js # Infinite Light: a run of 10 easy, 6 medium and 3 hard mazes from fixed seeds, through the
                              # very GEN.make the game runs, each re-measured and checked against every rule above
                              # (solved, D in band, obstacles matter, no unused floor, drawn right, unlike the others)
+node tools/music-check.js    # the soundtrack (see Music): every theme compiles, the notation, the instruments, the mix
+                             # rules, the grid, the swing, passes that differ, loop lengths and the arrangement
 node tools/solve.js [n ...]  # the optimal solver: par and one optimal sol for each level, compared with levels.js
 node tools/gen.js [n|all]    # measures a level: choices, traps, dives, whether each obstacle matters
 ```
@@ -212,17 +288,21 @@ The weights were fixed before any level was designed. Level 1's score is D₁, a
 
 ## Settings and saved data
 
-Settings has two switches and a reset:
+Settings has the music's volume, two switches and a reset:
+
+- **Music**: the soundtrack's volume, 0 to 100 (80 to begin with), live as the slider moves. At 0 the music is silent but everything else plays on as usual.
 
 - **Screen shake**: a small shake when a block collapses or a run ends.
 - **Obstacle cards**: show the card with a live preview when a level brings in a new obstacle.
-- **Reset progress**: asks for confirmation, then clears all unlocks, stars, best counts and attempts, and Infinite Light's best runs, maze counts and difficulty. The two settings are kept.
+- **Reset progress**: asks for confirmation, then clears all unlocks, stars, best counts and attempts, and Infinite Light's best runs, maze counts and difficulty. The volume and the two switches are kept.
 
-Progress and settings are saved in the browser's `localStorage` under the key `lightstranslocation.v1`: the selected level, the highest unlocked level, the two settings, and for each level whether it is cleared, its best stars, its fewest cells filled and its number of attempts. Infinite Light adds `inf.diff` (the slider's stop: 0 easy, 1 medium, 2 hard), `inf.best[diff]` (the most mazes cleared in one run) and `inf.total[diff]` (mazes cleared ever), and two things that aren't progress and that a reset keeps: `tg[diff]`, each difficulty's target as measured from its level (with a fingerprint of the level, so it is measured again if the level changes), and `pre[diff]`, mazes made and not yet played. A save from before Infinite Light loads with no runs and the slider on easy.
+Progress and settings are saved in the browser's `localStorage` under the key `lightstranslocation.v1`: the selected level, the highest unlocked level, the settings (`music`: the volume, 0 to 1; `shake`; `cards`), and for each level whether it is cleared, its best stars, its fewest cells filled and its number of attempts. Infinite Light adds `inf.diff` (the slider's stop: 0 easy, 1 medium, 2 hard), `inf.best[diff]` (the most mazes cleared in one run) and `inf.total[diff]` (mazes cleared ever), and two things that aren't progress and that a reset keeps: `tg[diff]`, each difficulty's target as measured from its level (with a fingerprint of the level, so it is measured again if the level changes), and `pre[diff]`, mazes made and not yet played. A save from before Infinite Light loads with no runs and the slider on easy; one from before the music, with the volume at 80.
 
 ## Credits
 
 The UI (tokens, type, chips, bars, the play orb, the wipe, the home level card, the Levels grid, the overlay cards and panels) is ported from [hiyroscript/shkr](https://github.com/hiyroscript/shkr), itself from hiyroscript/vl.
+
+The music engine is shkr's too: its instruments and notation (`js/synth.js`, copied verbatim, ported there from [hiyroscript/alva](https://github.com/hiyroscript/alva)'s audio engine), its master chain, theme bus, scheduler and remix layer (`js/music.js`), its theme helpers and its music check. The four tracks, the mission motif and their arrangements are this game's own.
 
 The stickman is shkr's runner without its scarf: the same side-on silhouette (here pure white with a soft white glow and halo round it, its light, so it stands out on the light grey walls, and wearing black headphones, with little black music notes popping out of them now and then), proportions, stroke weights, two-bone IK limbs and curled-up ball, and the same kind of view-only animation layer (pose targets, decaying blend offsets, springs). Its tunables are in `ANIM` at the top of `js/render.js`.
 

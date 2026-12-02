@@ -26,9 +26,9 @@
      ever }; tg[diff]: the difficulty's target as measured from its level (GEN.target), kept so it needn't be measured
      again (it is checked against the level, GEN.levelKey); pre[diff]: mazes made and not played yet, so the next visit
      starts with one ready (dropped if the level they were aimed at has changed). A save from before Infinite Light loads
-     with no runs. */
+     with no runs. music: the Music slider's volume (0..1); a save from before it loads with the default. */
   const KEY = "lightstranslocation.v1";
-  const DEFAULTS = { shake: true, cards: true, sel: 1, unlocked: 1, rec: {}, inf: { diff: 0, best: [0, 0, 0], total: [0, 0, 0] }, tg: [null, null, null], pre: [[], [], []] };
+  const DEFAULTS = { music: 0.8, shake: true, cards: true, sel: 1, unlocked: 1, rec: {}, inf: { diff: 0, best: [0, 0, 0], total: [0, 0, 0] }, tg: [null, null, null], pre: [[], [], []] };
   let S = loadState();
   function loadState() {
     let raw = {};
@@ -38,6 +38,7 @@
     o.unlocked = Math.max(1, Math.min(N, o.unlocked | 0 || 1)); o.sel = Math.max(1, Math.min(N, o.sel | 0 || 1));
     if (typeof o.rec !== "object" || !o.rec) o.rec = {};
     o.shake = o.shake !== false; o.cards = o.cards !== false;
+    o.music = typeof o.music === "number" && isFinite(o.music) ? Math.max(0, Math.min(1, o.music)) : DEFAULTS.music;
     o.inf = infState(o.inf);
     if (!Array.isArray(o.tg) || o.tg.length !== 3) o.tg = [null, null, null];
     if (!Array.isArray(o.pre) || o.pre.length !== 3) o.pre = [[], [], []];
@@ -67,6 +68,44 @@
   const G = { mode: "home", n: 1, L: null, st: null, tryN: 1, queue: null, cardUp: false, endAt: 0, ending: null, hintOn: false, inf: null };
   /* the maze being played: a level's definition, or the run's current maze */
   function curDef() { return G.inf ? G.inf.def : LEVELS[G.n - 1]; }
+
+  /* ---------------- music ----------------
+     js/music.js plays the themes of js/themes.js: THEMES.home on the home screen and its panels (Levels and Settings
+     keep it going), and one of the three level tracks (THEMES.tracks) from the moment a level starts: startLevel (Play,
+     "next level", "replay") and each maze of an Infinite Light run (its launch, "again", and each maze after one is
+     cleared). The track is picked at random among the two that didn't just play, so consecutive levels always change,
+     and it loops for as long as that level is played: a death, getting stuck and every restart (beginRun) leave it
+     playing straight through. Going home, or the end of a run, crossfades back to the home track. A pause (its card, or
+     a hidden tab) suspends the music, and the cleared card ducks it. Browsers allow sound only after a gesture, so audio
+     is unlocked by the first tap or key (audioGesture); until then `want` remembers what should be playing. */
+  const FADE_HOME = 0.8, FADE_LEVEL = 0.6;
+  let audioOn = false, want = null, lastTrack = -1;
+  function music(T, f) { want = T; if (MUSIC.ctx) MUSIC.play(T, f); }
+  function homeMusic() { MUSIC.duck(false); music(THEMES.home, FADE_HOME); }
+  function levelMusic() {
+    const others = [];
+    for (let i = 0; i < THEMES.tracks.length; i++) if (i !== lastTrack) others.push(i);
+    const i = others[Math.floor(Math.random() * others.length)], from = MUSIC.current || want;
+    lastTrack = i;
+    MUSIC.duck(false);
+    music(THEMES.tracks[i], !from || from === THEMES.home ? FADE_HOME : FADE_LEVEL);
+  }
+  /* the pause card is up (the music stays suspended until it goes) */
+  function paused() { return G.cardUp && G.mode === "play"; }
+  function audioGesture() {
+    if (!MUSIC.ctx) { if (!MUSIC.init()) return; MUSIC.setVol(S.music); }
+    if (!paused() && !document.hidden) MUSIC.resume();
+    if (!audioOn) { audioOn = true; Promise.resolve(MUSIC.resume()).then(firstMusic); }
+  }
+  /* once audio runs, what should be playing starts (the home track, on the home screen); not if that first gesture
+     launched a level (it is starting its own track under the wipe) */
+  function firstMusic() {
+    if (!MUSIC.ctx || MUSIC.current || !want || G.mode === "launch") return;
+    MUSIC.play(want, 0.3);
+    if (paused() || document.hidden) MUSIC.suspend();
+  }
+  document.addEventListener("pointerdown", audioGesture, { capture: true });
+  document.addEventListener("keydown", audioGesture, { capture: true });
 
   /* ---------------- canvas views ---------------- */
   const cv = $("#cv");
@@ -355,6 +394,7 @@
     G.mode = "home"; G.queue = null; G.ending = null; G.inf = null;
     $("#hud").classList.remove("on"); hint(false); toast(null); popOff(); interlude(null);
     homeDemoReset();
+    homeMusic();
   }
 
   /* the wipe: a black disc grows from (cx, cy) over the screen; fn runs under it, then it fades. With hold, fn is
@@ -512,7 +552,16 @@
     const b = e.target.closest("[data-lv]"); if (!b || b.disabled) return;
     const d = +b.dataset.lv - S.sel; show("home"); if (d) browse(d);
   });
+  /* the Music slider (shkr's): 0-100 shown beside it, live, saved as S.music (0..1); --v paints WebKit's filled part */
+  const vol = $("#volRange");
+  function paintVol() { vol.value = Math.round(S.music * 100); $("#volOut").textContent = vol.value; vol.style.setProperty("--v", vol.value + "%"); }
+  vol.addEventListener("input", function () {
+    S.music = vol.value / 100; $("#volOut").textContent = vol.value; vol.style.setProperty("--v", vol.value + "%");
+    MUSIC.setVol(S.music); saveState();
+  });
+  paintVol();
   function paintSettings() {
+    paintVol();
     $("#shakeSw").setAttribute("aria-pressed", S.shake ? "true" : "false");
     $("#cardSw").setAttribute("aria-pressed", S.cards ? "true" : "false");
   }
@@ -567,10 +616,12 @@
   $("#restartBtn").addEventListener("click", function (e) { e.stopPropagation(); if (G.mode === "play" || G.mode === "over") beginRun(false); });
 
   /* ---------------- a level ---------------- */
+  /* a level starts (Play, "next level", "replay"): a level track of its own, which every restart then keeps */
   function startLevel(n, first) {
     G.n = n; G.L = getL(n);
     $("#hud").classList.add("on");
     view.shakeOn = S.shake;
+    levelMusic();
     beginRun(first);
   }
   function beginRun(first) {
@@ -660,6 +711,8 @@
       const note = stars === 4 ? "As few cells as it can be done in." : "Rainbow at " + bands.rainbow + " · three stars at " + bands.three + " or fewer · two at " + bands.two + ".";
       showCard({ arm: CARD_ARM_AUTO, eyebrow: "level " + pad2(n) + " cleared" + (n === N ? " · the last one" : ""), title: esc(def.name), stars: stars,
         stats: stats, after: '<div class="bands">' + esc(note) + (!first && prevBest && used < prevBest ? "<br>new best: " + used + " (was " + prevBest + ")" : "") + "</div>", acts: acts });
+      /* the level's track plays on under the card, a little lower (whatever comes next lifts it again) */
+      MUSIC.duck(true);
     }, 900);
   }
   function goHome() { show("home"); startHome(); }
@@ -674,6 +727,8 @@
     if (G.mode !== "home") return;
     const c = orbCentre($("#infOrb")), d = S.inf.diff;
     G.mode = "launch"; G.inf = newRun(d); mkWant(d);
+    /* a run's launch is a level start: its first maze's track begins under the wipe (and plays while it is made) */
+    levelMusic();
     wipe(c[0], c[1], function (fade) { show(""); nextMaze(fade); }, true);
   }
   $("#infOrb").addEventListener("click", launchInf);
@@ -751,22 +806,25 @@
     setTimeout(function () {
       if (G.inf !== run || G.mode !== "won") return;
       const c = view.cellCentre(G.L.chest);
-      wipe(c[0], c[1], function (fade) { if (G.inf === run) nextMaze(fade); else fade(); }, true);
+      /* each new maze of a run is a level start too: another track, crossfaded under the wipe */
+      wipe(c[0], c[1], function (fade) { if (G.inf === run) { levelMusic(); nextMaze(fade); } else fade(); }, true);
     }, RM ? 1300 : 1900);
   }
   function pauseInf() {
     const run = G.inf;
     showCard({ eyebrow: "maze " + pad2(run.n) + "  ·  attempt " + G.tryN, title: "Paused",
       stats: [[run.cleared, run.cleared === 1 ? "maze cleared" : "mazes cleared"], [run.stars, "stars"], [DNAME[run.diff], "difficulty"]],
-      acts: [{ t: "resume", solid: true, fn: function () { hideCard(); } },
-        { t: "restart", fn: function () { hideCard(); beginRun(false); } },
-        { t: "quit", hold: true, fn: function () { hideCard(); endRun(); } }] });
+      acts: [{ t: "resume", solid: true, fn: unpause },
+        { t: "restart", fn: function () { unpause(); beginRun(false); } },
+        { t: "quit", hold: true, fn: function () { unpause(); endRun(); } }] });
   }
   /* quitting ends the run (its best was saved as it went): a summary, then home or another run */
   function endRun() {
     const run = G.inf;
     if (!run) return;
     G.mode = "over"; G.ending = "over"; popOff();
+    /* the run is over: back to the home track under its summary ("again" starts another run, and another track) */
+    homeMusic();
     const d = run.diff, best = S.inf.best[d];
     showCard({ eyebrow: "infinite light  ·  " + DNAME[d], title: run.best && run.cleared ? "New best" : "Run over",
       stats: [[run.cleared, run.cleared === 1 ? "maze cleared" : "mazes cleared"], [run.rainbows, run.rainbows === 1 ? "rainbow" : "rainbows"], [best, "best"]],
@@ -778,25 +836,34 @@
   function again() {
     const d = G.inf ? G.inf.diff : S.inf.diff;
     G.inf = newRun(d); G.mode = "launch"; mkWant(d);
+    levelMusic();
     wipe(window.innerWidth / 2, window.innerHeight / 2, function (fade) { nextMaze(fade); }, true);
   }
 
-  /* ---------------- pause ---------------- */
+  /* ---------------- pause ----------------
+     The pause card suspends the music; it carries on where it was when the card goes (resume, or restart: a restart is
+     not a new level, so its track plays on). Quitting goes home, to the home track. A hidden tab suspends it too, on
+     any screen, and it comes back with the tab unless the pause card is up. */
   function pauseGame() {
     if (G.mode !== "play" || G.cardUp) return;
+    MUSIC.suspend();
     if (G.inf) { pauseInf(); return; }
     showCard({ eyebrow: "level " + pad2(G.n) + "  ·  attempt " + G.tryN, title: "Paused",
-      acts: [{ t: "resume", solid: true, fn: function () { hideCard(); } },
-        { t: "restart", fn: function () { hideCard(); beginRun(false); } },
-        { t: "quit", hold: true, fn: function () { hideCard(); goHome(); } }] });
+      acts: [{ t: "resume", solid: true, fn: unpause },
+        { t: "restart", fn: function () { unpause(); beginRun(false); } },
+        { t: "quit", hold: true, fn: function () { unpause(); goHome(); } }] });
   }
-  document.addEventListener("visibilitychange", function () { if (document.hidden && G.mode === "play" && !view.busy() && !G.ending) pauseGame(); });
+  function unpause() { hideCard(); if (!document.hidden) MUSIC.resume(); }
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { if (G.mode === "play" && !view.busy() && !G.ending) pauseGame(); MUSIC.suspend(); }
+    else if (!paused()) MUSIC.resume();
+  });
 
   /* ---------------- input ---------------- */
   window.addEventListener("keydown", function (e) {
     const c = e.code;
     if (c === "Escape") {
-      if (G.cardUp) { if (G.mode === "play") hideCard(); return; }
+      if (G.cardUp) { if (G.mode === "play") unpause(); return; }
       if (G.mode === "play") pauseGame(); else if (G.mode === "inter") quitWaiting(); else if (panelOn()) show("home");
       return;
     }
@@ -844,6 +911,9 @@
     if (G.mode === "home" || G.mode === "launch") { homeDemoTick(dt); homeView.frame(dt, t); }
     else { view.frame(dt, t); if (curDef() && G.L) paintFill(false); }
     if (MK.slice) mkSlice(at);
+    /* the music's scheduler runs on its own timer too; here it also gets every frame. On the home screen what a frame
+       leaves (a couple of ms) makes the level tracks' drums and songs ahead, so a level's start only renders its first notes */
+    if (MUSIC.ctx) { MUSIC.schedule(); if (G.mode === "home" && performance.now() - at < 6) MUSIC.warm(2); }
   }
 
   /* ---------------- boot ---------------- */
@@ -859,5 +929,7 @@
   requestAnimationFrame(loop);
   /* a handle for tests and the console */
   window.__LT = { G: G, S: function () { return S; }, startLevel: startLevel, tryMove: tryMove, show: show, goHome: goHome, MK: MK, mkTake: mkTake, mkWant: mkWant, slider: slider, launchInf: launchInf, endRun: endRun,
-    hideCard: hideCard, view: view, N: N, setS: function (o) { S = Object.assign(loadState(), o); saveState(); paintHome(true); return S; } };
+    hideCard: hideCard, view: view, N: N, setS: function (o) { S = Object.assign(loadState(), o); saveState(); paintHome(true); return S; },
+    /* the music: what plays (MUSIC.info(): name, beat, pass, section), and the last level track picked */
+    music: function () { return { info: MUSIC.info(), want: want && want.name, lastTrack: lastTrack, ctx: MUSIC.ctx && MUSIC.ctx.state }; }, pauseGame: pauseGame };
 })();

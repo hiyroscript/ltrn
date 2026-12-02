@@ -5,6 +5,8 @@
 #   difficulty.js    every level on the 1.10x difficulty curve: within 2% of its target, 1.07-1.13x the level before
 #   infinite-check.js  Infinite Light's generator: a run of mazes per difficulty from fixed seeds, each re-measured and
 #                      checked (solved, D within its band of level 10/20/25, every obstacle matters, drawn right, unlike)
+#   music-check.js   the soundtrack: every theme compiles, every bar is 16 sixteenths, lines on chord tones, known
+#                    instruments with roles, the grid, the swing, passes that differ, loop lengths and the arrangement
 name: tests
 on:
   push:
@@ -22,3 +24,4 @@ jobs:
       - run: node tools/test-render.js
       - run: node tools/difficulty.js
       - run: node tools/infinite-check.js
+      - run: node tools/music-check.js

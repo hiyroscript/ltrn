@@ -65,6 +65,10 @@
       <button class="chip" data-go="home">close</button>
     </div>
     <div class="panel-body">
+      <div class="set-row one">
+        <div class="lbl"><b>Music</b></div>
+        <div class="set-ctl"><input type="range" id="volRange" min="0" max="100" step="1" aria-label="Music volume"><output id="volOut">80</output></div>
+      </div>
       <div class="set-row">
         <div class="lbl"><b>Screen shake</b><span>A small shake when a block collapses or a run ends.</span></div>
         <div class="set-ctl"><button class="sw" id="shakeSw" aria-pressed="true" aria-label="Screen shake"></button></div>
@@ -120,6 +124,9 @@
 <script src="js/levels.js"></script>
 <script src="js/gen.js"></script>
 <script src="js/render.js"></script>
+<script src="js/synth.js"></script>
+<script src="js/themes.js"></script>
+<script src="js/music.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>
