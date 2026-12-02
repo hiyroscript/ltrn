@@ -39,8 +39,9 @@
      again (it is checked against the level, GEN.levelKey); pre[diff]: mazes made and not played yet, so the next visit
      starts with one ready (dropped if the level they were aimed at has changed). A save from before Infinite Light loads
      with no runs. music: the Music slider's volume (0..1); a save from before it loads with the default. lang: the
-     language the player picked (a js/i18n.js code), null until they pick one (then the browser's language is used). */
-  const KEY = "lightstranslocation.v1";
+     language the player picked (a js/i18n.js code), null until they pick one (then the browser's language is used).
+     The key can be overridden (README: Builds): the developer build saves under its own, never touching a player's. */
+  const KEY = (window.LTRN_DEV && window.LTRN_DEV.saveKey) || "lightstranslocation.v1";
   const DEFAULTS = { music: 0.8, shake: true, cards: true, lang: null, sel: 1, unlocked: 1, rec: {}, inf: { diff: 0, best: [0, 0, 0], total: [0, 0, 0] }, tg: [null, null, null], pre: [[], [], []] };
   let S = loadState();
   function loadState() {
@@ -79,7 +80,8 @@
 
   /* mode: home, launch, intro (an obstacle card), play, won, inter (between two mazes of a run), over (a run's summary);
      inf: the Infinite Light run being played (null in a level) */
-  const G = { mode: "home", n: 1, L: null, st: null, tryN: 1, queue: null, cardUp: false, endAt: 0, ending: null, hintOn: false, inf: null };
+  const G = { mode: "home", n: 1, L: null, st: null, tryN: 1, queue: null, cardUp: false, endAt: 0, ending: null, hintOn: false, inf: null,
+    lastSeed: null, lastSeedDiff: 0 };
   /* the maze being played: a level's definition, or the run's current maze */
   function curDef() { return G.inf ? G.inf.def : LEVELS[G.n - 1]; }
 
@@ -430,6 +432,8 @@
   }
   function startHome() {
     G.mode = "home"; G.queue = null; G.ending = null; G.inf = null;
+    /* (a run from a seed is over: back to making mazes ahead) */
+    mkPump();
     $("#hud").classList.remove("on"); hint(false); toast(null); popOff(); interlude(null);
     homeDemoReset();
     homeMusic();
@@ -461,10 +465,13 @@
      milliseconds at a time in the gaps between frames, one maze at a time. Up to BUF mazes are kept ready for the
      difficulty being played (or picked on the home screen), and the next is begun as soon as one is taken, so the next
      maze is almost always there when the chest opens. Changing the difficulty stops the mazes being made and starts on
-     the new difficulty (mazes already made for the other one are kept for it). */
+     the new difficulty (mazes already made for the other one are kept for it).
+     A run given a seed (launchInf's, README: Infinite Light) doesn't touch those: its mazes are made for it alone, in
+     order, from GEN.runOrder (each follows from the ones before it, so one at a time), while the others wait. The last
+     such run's mazes are kept (MK.seeded), so the same seed again starts at once. */
   const BUF = 2, SLICE = 11;
   const PAR = Math.max(1, Math.min(BUF, ((navigator.hardwareConcurrency || 2) - 1)));
-  const MK = { ready: [[], [], []], jobs: [], slice: false, want: -1, id: 0, since: [{}, {}, {}], wait: null };
+  const MK = { ready: [[], [], []], jobs: [], slice: false, want: -1, id: 0, since: [{}, {}, {}], wait: null, seeded: null };
   GEN.DIFFS.forEach(function (d, i) {
     GEN.setTarget(i, S.tg[i]);
     /* the mazes left over from last time, if they were aimed at the level as it is now */
@@ -485,9 +492,10 @@
     return { diff: d, seed: rand32(), weights: weights, recent: recent.slice(-3), avoid: recent.slice(-50),
       landscape: aw > ah * 1.15, maxW: Math.max(9, Math.floor(aw / 22)), maxH: Math.max(9, Math.floor(ah / 22)) };
   }
-  function mkStart(d, o) {
+  /* run: the run from a seed this job makes a maze for (null: one made ahead, for MK.ready) */
+  function mkStart(d, o, run) {
     o = o || mkOrder(d);
-    const job = { id: ++MK.id, o: o, p: null, at: performance.now(), w: null, live: false };
+    const job = { id: ++MK.id, o: o, p: null, at: performance.now(), w: null, live: false, run: run || null };
     MK.jobs.push(job);
     if (!MK.slice) {
       try { job.w = new Worker("js/gen-worker.js"); } catch (e) { job.w = null; MK.slice = true; }
@@ -506,7 +514,7 @@
       /* no worker after all (an error before it said it was ready, or no word from it): every job runs here */
       const giveUp = function () {
         if (job.live || MK.jobs.indexOf(job) < 0) return;
-        MK.slice = true; mkDrop(job); mkStart(d, o);
+        MK.slice = true; mkDrop(job); mkStart(d, o, job.run);
       };
       w.onerror = function (e) { if (e && e.preventDefault) e.preventDefault(); if (!job.live) giveUp(); else mkFail(job, e && e.message); };
       setTimeout(giveUp, 5000);
@@ -539,13 +547,16 @@
   function mkDone(job, maze, ms) {
     if (MK.jobs.indexOf(job) < 0) return;
     mkDrop(job);
-    const d = job.o.diff;
+    const d = job.o.diff, q = job.run ? job.run.ready : MK.ready[d];
     maze.ms = ms; maze.key = GEN.levelKey(d);
-    MK.ready[d].push(maze); keepReady();
-    /* the kinds it brings count as seen; every other kind has waited one maze longer */
-    for (const k of GEN.KINDS) MK.since[d][k] = maze.kinds.indexOf(k) >= 0 ? 0 : (MK.since[d][k] === undefined ? 5 : MK.since[d][k]) + 1;
-    if (window.__LT) (window.__LT.made = window.__LT.made || []).push({ diff: d, ms: ms, D: maze.D, err: maze.err, band: maze.band, tries: maze.tries, evals: maze.evals, slice: MK.slice });
-    if (MK.wait && MK.wait.d === d) { const f = MK.wait.fn; MK.wait = null; f(); }
+    if (job.run) { job.run.made.push(maze); q.push(maze); }
+    else {
+      q.push(maze); keepReady();
+      /* the kinds it brings count as seen; every other kind has waited one maze longer */
+      for (const k of GEN.KINDS) MK.since[d][k] = maze.kinds.indexOf(k) >= 0 ? 0 : (MK.since[d][k] === undefined ? 5 : MK.since[d][k]) + 1;
+    }
+    if (window.__LT) (window.__LT.made = window.__LT.made || []).push({ diff: d, ms: ms, D: maze.D, err: maze.err, band: maze.band, tries: maze.tries, evals: maze.evals, slice: MK.slice, seeded: !!job.run });
+    if (MK.wait && MK.wait.q === q) { const f = MK.wait.fn; MK.wait = null; f(); }
     mkPump();
   }
   function mkFail(job, msg) {
@@ -558,8 +569,10 @@
   /* the difficulty to keep mazes ready for (-1: none for now) */
   function mkWant(d) { MK.want = d; mkPump(); }
   function mkPump() {
-    const d = MK.want;
-    if (d >= 0) MK.jobs.slice().forEach(function (j) { if (j.o.diff !== d) mkDrop(j); });
+    /* a run from a seed: its next maze, once the one before it is made; nothing else meanwhile */
+    const run = G.inf && G.inf.seed !== null ? G.inf : null, d = MK.want;
+    MK.jobs.slice().forEach(function (j) { if (j.run !== run || (!run && d >= 0 && j.o.diff !== d)) mkDrop(j); });
+    if (run) { if (!MK.jobs.length && run.ready.length < BUF) mkStart(run.diff, GEN.runOrder(run.diff, run.seed, run.made), run); return; }
     if (d < 0) return;
     /* as many at once as there is room for (one, once jobs run on this thread: that can turn out on the way) */
     while (MK.jobs.length < (MK.slice ? 1 : PAR) && MK.ready[d].length + MK.jobs.length < BUF) {
@@ -568,8 +581,16 @@
       if (MK.jobs.length <= n) break;
     }
   }
-  /* the next maze for difficulty d, or null if none is ready yet */
-  function mkTake(d) { const m = MK.ready[d].shift() || null; if (m) keepReady(); mkPump(); return m; }
+  /* the next maze for difficulty d (for run, if it is a run from a seed), or null if none is ready yet */
+  function mkQueue(d, run) { return run && run.seed !== null ? run.ready : MK.ready[d]; }
+  function mkTake(d, run) { const q = mkQueue(d, run), m = q.shift() || null; if (m && q === MK.ready[d]) keepReady(); mkPump(); return m; }
+  /* forget every maze made ahead and the targets measured, as on a first visit (the developer build's reset uses it) */
+  function forgetMazes() {
+    MK.jobs.slice().forEach(mkDrop); MK.wait = null; MK.seeded = null;
+    MK.ready = [[], [], []]; MK.since = [{}, {}, {}];
+    GEN.DIFFS.forEach(function (x, i) { GEN.setTarget(i, null); });
+    S.tg = [null, null, null]; keepReady(); mkPump();
+  }
 
   /* ---------------- Levels + Settings ---------------- */
   function paintLevels() {
@@ -834,26 +855,40 @@
      plays exactly like a level (the same rules, input, deaths and restarts of the maze in hand), only with no obstacle
      cards and no hints. Reaching the chest shows the result for a moment, then the wipe closes from the chest and
      opens on the next maze, its number and name shown in between (or the light breathing, if it isn't made yet). */
-  function newRun(d) { return { diff: d, n: 0, cleared: 0, stars: 0, rainbows: 0, sigs: [], names: [], def: null, maze: null, tryN: 0, best: false }; }
-  function launchInf() {
+  /* seed: null for a run of the mazes made ahead, else the seed its own mazes are made from (ready: made and not played
+     yet, made: all of them, in order) */
+  function newRun(d, seed) {
+    const run = { diff: d, seed: seed === null || seed === undefined ? null : seed >>> 0, ready: [], made: [], n: 0, cleared: 0, stars: 0, rainbows: 0,
+      sigs: [], names: [], def: null, maze: null, tryN: 0, best: false };
+    /* the same seed and difficulty as the last run from a seed: the same mazes, so the ones it made are played again */
+    if (run.seed !== null) {
+      const was = MK.seeded;
+      if (was && was.diff === d && was.seed === run.seed) { run.made = was.made.slice(); run.ready = was.made.slice(); }
+      MK.seeded = run; G.lastSeed = run.seed; G.lastSeedDiff = d;
+    }
+    return run;
+  }
+  /* the orb, or a run from a seed (at difficulty diff, else the slider's): the same seed always plays the same mazes */
+  function launchInf(seed, diff) {
     if (G.mode !== "home") return;
-    const c = orbCentre($("#infOrb")), d = S.inf.diff;
-    G.mode = "launch"; G.inf = newRun(d); mkWant(d);
+    const seeded = seed !== undefined && seed !== null, d = seeded && diff !== undefined ? Math.max(0, Math.min(2, diff | 0)) : S.inf.diff;
+    const c = $("#home").classList.contains("on") ? orbCentre($("#infOrb")) : [window.innerWidth / 2, window.innerHeight / 2];
+    G.mode = "launch"; G.inf = newRun(d, seeded ? seed : null); mkWant(d);
     /* a run's launch is a level start: its first maze's track begins under the wipe (and plays while it is made) */
     levelMusic();
     wipe(c[0], c[1], function (fade) { show(""); nextMaze(fade); }, true);
   }
-  $("#infOrb").addEventListener("click", launchInf);
+  $("#infOrb").addEventListener("click", function () { launchInf(); });
   /* under the wipe: take the next maze (or wait for it), show its number and name, then start it and let the wipe go */
   function nextMaze(fade) {
     const run = G.inf;
     if (!run) { fade(); return; }
     G.mode = "inter"; G.L = null; popOff(); toast(null); hint(false);
     $("#hud").classList.remove("on");
-    const m = mkTake(run.diff);
+    const m = mkTake(run.diff, run);
     if (!m) {
       interlude("wait"); run.fade = fade;
-      MK.wait = { d: run.diff, fn: function () { if (G.inf === run && G.mode === "inter") nextMaze(fade); } };
+      MK.wait = { q: mkQueue(run.diff, run), fn: function () { if (G.inf === run && G.mode === "inter") nextMaze(fade); } };
       return;
     }
     run.n++; run.maze = m;
@@ -946,9 +981,10 @@
       acts: [{ t: esc(t("card.inf.again")), solid: true, fn: function () { hideCard(); again(); } },
         { t: esc(t("card.win.home")), fn: function () { hideCard(); goHome(); } }] });
   }
+  /* another run at the same difficulty; after a run from a seed, that run again */
   function again() {
     const d = G.inf ? G.inf.diff : S.inf.diff;
-    G.inf = newRun(d); G.mode = "launch"; mkWant(d);
+    G.inf = newRun(d, G.inf ? G.inf.seed : null); G.mode = "launch"; mkWant(d);
     levelMusic();
     wipe(window.innerWidth / 2, window.innerHeight / 2, function (fade) { nextMaze(fade); }, true);
   }
@@ -1044,9 +1080,24 @@
   applyLang();
   startHome(); show("home");
   requestAnimationFrame(loop);
-  /* a handle for tests and the console */
-  window.__LT = { G: G, S: function () { return S; }, startLevel: startLevel, tryMove: tryMove, show: show, goHome: goHome, MK: MK, mkTake: mkTake, mkWant: mkWant, slider: slider, launchInf: launchInf, endRun: endRun,
-    hideCard: hideCard, view: view, N: N, setS: function (o) { S = Object.assign(loadState(), o); saveState(); paintHome(true); return S; },
-    /* the music: what plays (MUSIC.info(): name, beat, pass, section), and the last level track picked */
-    music: function () { return { info: MUSIC.info(), want: want && want.name, lastTrack: lastTrack, ctx: MUSIC.ctx && MUSIC.ctx.state }; }, pauseGame: pauseGame };
+  /* a handle for tests and the console, in both builds (README: Builds); the developer build's panel gets a copy */
+  window.__LT = { G: G, S: function () { return S; }, startLevel: startLevel, tryMove: tryMove, show: show, goHome: goHome, startHome: startHome, MK: MK, mkTake: mkTake, mkWant: mkWant,
+    slider: slider, endRun: endRun, showCard: showCard, hideCard: hideCard, view: view, N: N, saveState: saveState, paintHome: paintHome, paintInf: paintInf, paintLevels: paintLevels,
+    setS: function (o) { S = Object.assign(loadState(), o); saveState(); paintHome(true); return S; },
+    /* Infinite Light: a run from wherever the game is, from a seed and at a difficulty if given (G.lastSeed: the last
+       such run's); forgetMazes: drop the mazes made ahead and the targets, as on a first visit */
+    launchInf: function (seed, diff) { if (G.mode !== "home") { hideCard(); goHome(); } launchInf(seed, diff); }, forgetMazes: forgetMazes,
+    /* the music: what plays (MUSIC.info(): name, beat, pass, section), and the last level track picked; homeMusic: the
+       home track again */
+    music: function () { return { info: MUSIC.info(), want: want && want.name, lastTrack: lastTrack, ctx: MUSIC.ctx && MUSIC.ctx.state }; }, homeMusic: homeMusic,
+    pauseGame: pauseGame };
+
+  /* optional init hook (README: Builds): called once after every script has run, if one was defined; otherwise nothing */
+  let devHooked = false;
+  function devHook() {
+    const init = window.LTRN_DEV_INIT;
+    if (devHooked || typeof init !== "function") return;
+    devHooked = true; init(Object.assign({}, window.__LT));
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", devHook); else devHook();
 })();

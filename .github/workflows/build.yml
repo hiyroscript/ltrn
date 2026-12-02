@@ -1,0 +1,131 @@
+# Builds the RELEASE version of Light's Translocation and publishes it as a zip.
+#
+# The repo itself is the developer build: GitHub Pages keeps serving the main
+# branch exactly as before, so there is no Pages job here. This workflow only
+# makes the release, which is the repo with the developer code stripped out.
+#
+# The release is gated, every time: the project's seven tests (the same ones
+# tests.yml runs), then build-release.sh fails if any developer code is left
+# in the output, and parity-check.js fails unless the release plays exactly
+# like the source. Any failure stops the job before the zip exists, so nothing
+# is uploaded or published.
+name: Build release
+
+on:
+  push:
+    branches: [main]
+    # Skip pushes that only touch Markdown (the README): none of it goes into
+    # the release, so it would only rebuild the same game.
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to replace the rolling "latest" release
+
+# One run at a time, so two pushes never race on the "latest" tag.
+concurrency:
+  group: release-latest
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Gate 0: the tests (README, Tools). Each stops the job on any failure.
+      # The translations: ten languages with exactly English's keys and
+      # placeholders, plural families, the names, every id the page and
+      # game.js use, the flags. A second.
+      - name: Check translations (keys, placeholders, flags)
+        run: node tools/i18n-check.js
+
+      - name: Test the movement rules
+        run: node tools/test-rules.js
+
+      # Every level's sol reaches the chest filling par cells, par and sol are
+      # what the solver finds, every card's preview and the home strip play
+      # out as stated.
+      - name: Check levels (solutions, cards, home strip)
+        run: node tools/check-levels.js
+
+      # The stickman is never drawn on a wall's top and its trail never on a
+      # roof, in any map.
+      - name: Test the drawing
+        run: node tools/test-render.js
+
+      # Every level on the 1.10x difficulty curve (README, Difficulty curve).
+      - name: Check the difficulty curve
+        run: node tools/difficulty.js
+
+      # Infinite Light's generator: runs of mazes from fixed seeds, each
+      # re-measured and checked against every rule (README, Infinite Light).
+      # A few minutes.
+      - name: Check Infinite Light (solved, D in band, obstacles matter, unlike)
+        run: node tools/infinite-check.js
+
+      # The soundtrack: every theme compiles, the notation, the instruments,
+      # the mix rules, the grid, the arrangement (README, Music).
+      - name: Check the soundtrack
+        run: node tools/music-check.js
+
+      # Gate 1: copy the game, strip js/dev.js, js/dev-config.js and every
+      # <!-- dev-only --> line, stamp the version, then fail on any leak.
+      - name: Build release (no developer code)
+        run: bash tools/build-release.sh dist/release
+
+      # Gate 2: same files byte for byte, and every level, card scene and the
+      # home strip compiles, replays and dies identically in the source and the
+      # release; so do the first mazes of a fixed Infinite Light seed at each
+      # difficulty.
+      - name: Parity check (release plays exactly like the source)
+        run: node tools/parity-check.js . dist/release
+
+      # index.html must sit at the root of the zip for itch.io and Newgrounds.
+      - name: Zip
+        run: cd dist/release && zip -r ../lights-translocation.zip .
+
+      - name: Upload zip as a run artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lights-translocation-release
+          path: dist/lights-translocation.zip
+          if-no-files-found: error
+
+      # Stable link: https://github.com/<owner>/<repo>/releases/download/latest/lights-translocation.zip
+      # Only main moves it; a manual run on another branch still builds,
+      # checks and uploads the artifact above.
+      - name: Publish rolling "latest" release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          {
+            echo "Automatic release build of \`main\`."
+            echo
+            echo "- Commit: $(git rev-parse HEAD)"
+            echo "- Date: $(TZ=UTC git log -1 --format=%cd --date=format-local:'%Y-%m-%d %H:%M UTC')"
+            echo "- Built: $(date -u '+%Y-%m-%d %H:%M UTC')"
+            echo
+            echo "Commit message:"
+            echo
+            git log -1 --format=%B | sed 's/^/> /'
+            echo
+            echo "Upload \`lights-translocation.zip\` as is: \`index.html\` is at the root of the zip."
+          } > release-notes.md
+          # Delete and recreate, so the tag always points at this commit.
+          gh release delete latest --repo "$REPO" --cleanup-tag -y || true
+          gh api -X DELETE "repos/$REPO/git/refs/tags/latest" > /dev/null 2>&1 || true
+          gh release create latest dist/lights-translocation.zip \
+            --repo "$REPO" \
+            --target "$GITHUB_SHA" \
+            --title "Light's Translocation — latest build" \
+            --notes-file release-notes.md
